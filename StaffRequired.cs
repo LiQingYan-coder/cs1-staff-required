@@ -28,9 +28,48 @@ using UnityEngine;
 
 namespace StaffRequired
 {
+    // 设置页控件（2026-12-19）：原版滑块标签宽度很窄，长文字会换行压到滑块上（用户截图「挤到一起了」）。
+    // 统一：标签只放「（」之前的短标题 + 当前值，括号里的说明放鼠标悬停提示；标签不换行；下拉框加宽。
+    static class UIx
+    {
+        static void Split(string s, out string main, out string tip)
+        {
+            int i = s.IndexOf('（'); if (i < 0) i = s.IndexOf('(');
+            if (i > 0) { main = s.Substring(0, i).TrimEnd(); tip = s.Substring(i).Trim('（', '）', '(', ')', ' '); } else { main = s; tip = ""; }
+        }
+        static void Wide(UILabel l) { if (l == null) return; l.wordWrap = false; l.autoSize = true; }
+        public static object Slider(UIHelperBase g, string label, float min, float max, float step, float val, OnValueChanged cb)
+        {
+            string main, tip; Split(label, out main, out tip);
+            string fmt = step < 0.1f ? "0.00" : step < 1f ? "0.0" : "0";
+            UILabel lbl = null;
+            var sl = g.AddSlider(main, min, max, step, val, v => { cb(v); if (lbl != null) lbl.text = main + "　【" + v.ToString(fmt) + "】"; }) as UISlider;
+            if (sl != null)
+            {
+                sl.tooltip = tip.Length > 0 ? tip : main;
+                lbl = sl.parent != null ? sl.parent.Find<UILabel>("Label") : null;
+                if (lbl != null) { Wide(lbl); lbl.text = main + "　【" + val.ToString(fmt) + "】"; lbl.tooltip = sl.tooltip; }
+            }
+            return sl;
+        }
+        public static object Check(UIHelperBase g, string label, bool val, OnCheckChanged cb)
+        {
+            string main, tip; Split(label, out main, out tip);
+            var c = g.AddCheckbox(main, val, cb) as UICheckBox;
+            if (c != null) { if (tip.Length > 0) c.tooltip = tip; Wide(c.label); }
+            return c;
+        }
+        public static object Drop(UIHelperBase g, string label, string[] opts, int sel, OnDropdownSelectionChanged cb)
+        {
+            var d = g.AddDropdown(label, opts, sel, cb) as UIDropDown;
+            if (d != null) { d.width = 560f; d.listWidth = 560; }
+            return d;
+        }
+    }
+
     public class Mod : IUserMod
     {
-        public string Name => "Staff Required 缺人停工 0.2.1";
+        public string Name => "Staff Required 缺人停工 0.2.2";
         public string Description => "员工到不了岗，楼就开不了工：交通差、没公交，工厂和服务都会受影响。所有有岗位的建筑同一套标准，按类型可选。";
 
         public void OnEnabled() { Settings.Load(); HarmonyHelper.DoOnHarmonyReady(Patcher.PatchAll); }
@@ -40,24 +79,24 @@ namespace StaffRequired
         {
             var s = Settings.I;
             var g = helper.AddGroup("缺人停工 设置（改完即时生效）");
-            g.AddDropdown("员工怎么算", new[] { "在编：招到人就算", "到岗（绝对）：此刻在楼里才算（会大面积停工）", "到岗（对比全城平均）：员工来不了才扣（推荐）" },
+            UIx.Drop(g, "员工怎么算", new[] { "在编：招到人就算", "到岗·绝对：此刻在楼里才算", "到岗·对比全城平均：来不了才扣（推荐）" },
                 Mathf.Clamp(s.Mode, 0, 2), i => { s.Mode = i; Settings.Save(); });
-            g.AddSlider("停工线：有效人手低于 %（0 = 永不停工；建议先 0 再逐步调高）", 0f, 90f, 1f, s.StopBelowPercent, v => { s.StopBelowPercent = v; Settings.Save(); });
-            g.AddSlider("满效线：有效人手达到 % 才满效（默认 75）", 10f, 100f, 5f, s.FullAtPercent, v => { s.FullAtPercent = v; Settings.Save(); });
-            g.AddCheckbox("停工时显示「缺工人」图标", s.ShowIcon, b => { s.ShowIcon = b; Settings.Save(); });
+            UIx.Slider(g, "停工线：有效人手低于 %（0 = 永不停工；建议先 0 再逐步调高）", 0f, 90f, 1f, s.StopBelowPercent, v => { s.StopBelowPercent = v; Settings.Save(); });
+            UIx.Slider(g, "满效线：有效人手达到 % 才满效（默认 75）", 10f, 100f, 5f, s.FullAtPercent, v => { s.FullAtPercent = v; Settings.Save(); });
+            UIx.Check(g, "停工时显示「缺工人」图标", s.ShowIcon, b => { s.ShowIcon = b; Settings.Save(); });
             var c = helper.AddGroup("哪些建筑适用（有岗位的都用同一套标准；没有岗位的设施不管）");
             for (int i = 0; i < Cats.Names.Length; i++)
             {
                 int k = i;
-                c.AddCheckbox(Cats.Names[i], s.CatOn[i], b => { s.CatOn[k] = b; Settings.Save(); });
+                UIx.Check(c, Cats.Names[i], s.CatOn[i], b => { s.CatOn[k] = b; Settings.Save(); });
             }
             var p = helper.AddGroup("员工面板（点开建筑时显示）");
-            p.AddCheckbox("显示员工面板（服务建筑）", s.ShowPanel, b => { s.ShowPanel = b; Settings.Save(); });
-            p.AddCheckbox("商业/工业/办公也显示（原版已有员工栏，这里多了到岗和通勤）", s.PanelPrivate, b => { s.PanelPrivate = b; Settings.Save(); });
-            p.AddCheckbox("选中建筑时每 5 秒往日志写一行岗位诊断", s.LogSelected, b => { s.LogSelected = b; Settings.Save(); });
-            p.AddSlider("通勤超过多少秒算慢（常速下的真实秒数）", 10f, 600f, 5f, s.SlowSec, v => { s.SlowSec = v; Settings.Save(); });
-            p.AddSlider("建议骑自行车的距离上限（公里，家到单位直线）", 0.5f, 6f, 0.25f, s.BikeKm, v => { s.BikeKm = v; Settings.Save(); });
-            p.AddSlider("等车占通勤时间超过 % 就提示「班次不够」", 10f, 90f, 5f, s.WaitShare, v => { s.WaitShare = v; Settings.Save(); });
+            UIx.Check(p, "显示员工面板（服务建筑）", s.ShowPanel, b => { s.ShowPanel = b; Settings.Save(); });
+            UIx.Check(p, "商业/工业/办公也显示（原版已有员工栏，这里多了到岗和通勤）", s.PanelPrivate, b => { s.PanelPrivate = b; Settings.Save(); });
+            UIx.Check(p, "选中建筑时每 5 秒往日志写一行岗位诊断", s.LogSelected, b => { s.LogSelected = b; Settings.Save(); });
+            UIx.Slider(p, "通勤超过多少秒算慢（常速下的真实秒数）", 10f, 600f, 5f, s.SlowSec, v => { s.SlowSec = v; Settings.Save(); });
+            UIx.Slider(p, "建议骑自行车的距离上限（公里，家到单位直线）", 0.5f, 6f, 0.25f, s.BikeKm, v => { s.BikeKm = v; Settings.Save(); });
+            UIx.Slider(p, "等车占通勤时间超过 % 就提示「班次不够」", 10f, 90f, 5f, s.WaitShare, v => { s.WaitShare = v; Settings.Save(); });
             p.AddButton("面板位置复位", () => { s.PanelX = 360f; s.PanelY = 120f; s.PanelCollapsed = false; Settings.Save(); InspectorPanel.ResetPos(); });
             p.AddButton("恢复全部默认值", () => { Settings.I = new Settings(); Settings.Save(); Debug.Log("[StaffRequired] 已恢复默认值，重开设置页可看到新数值"); });
             p.AddButton("把当前统计写进日志", () => Debug.Log(Stats.Summary(true)));
