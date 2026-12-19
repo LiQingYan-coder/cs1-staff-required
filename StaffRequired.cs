@@ -69,7 +69,7 @@ namespace StaffRequired
 
     public class Mod : IUserMod
     {
-        public string Name => "Staff Required 缺人停工 0.3.1";
+        public string Name => "Staff Required 缺人停工 0.3.2";
         public string Description => "员工到不了岗，楼就开不了工：交通差、没公交，工厂和服务都会受影响。所有有岗位的建筑同一套标准，按类型可选。";
 
         public void OnEnabled() { Settings.Load(); HarmonyHelper.DoOnHarmonyReady(Patcher.PatchAll); }
@@ -689,7 +689,8 @@ namespace StaffRequired
             int[] n = new int[4]; var list = new List<KeyValuePair<ushort, Rec>>();
             lock (recs) foreach (var kv in recs) { n[kv.Value.State]++; list.Add(kv); }
             var s = Settings.I;
-            var sb = new StringBuilder($"[StaffRequired] 统计：涉及 {list.Count} 栋，正常 {n[0]}，降效 {n[1]}，停工 {n[2]}，未启用类型 {n[3]}（口径={(s.Mode == 0 ? "在编" : s.Mode == 1 ? "到岗绝对" : "到岗对比全城")}，全城平均到岗率 {(Core.CityAtt < 0 ? "标定中" : (Core.CityAtt * 100).ToString("0") + "%")}，停工线 {s.StopBelowPercent}% / 满效线 {s.FullAtPercent}%）");
+            string clock = ""; try { var sm = Singleton<SimulationManager>.instance; float h = sm.m_currentDayTimeHour; clock = $"昼夜时钟 {(int)h:00}:{(int)((h % 1f) * 60):00}（{(sm.m_isNightTime ? "夜里" : "白天")}），"; } catch { }
+            var sb = new StringBuilder($"[StaffRequired] 统计：{clock}涉及 {list.Count} 栋，正常 {n[0]}，降效 {n[1]}，停工 {n[2]}，未启用类型 {n[3]}（口径={(s.Mode == 0 ? "在编" : s.Mode == 1 ? "到岗绝对" : "到岗对比全城")}，全城平均到岗率 {(Core.CityAtt < 0 ? "标定中" : (Core.CityAtt * 100).ToString("0") + "%")}，停工线 {s.StopBelowPercent}% / 满效线 {s.FullAtPercent}%）");
             list.Sort((a, b) => a.Value.Eff.CompareTo(b.Value.Eff));
             int shown = 0;
             foreach (var kv in list) { if (!all && (kv.Value.State == 0 || kv.Value.State == 3)) continue; if (shown++ >= (all ? 200 : 15)) break; sb.Append("\n   ").Append(Line(kv.Key, kv.Value)); }
@@ -876,7 +877,8 @@ namespace StaffRequired
             if (s.LogSelected && (id != lastId || Time.realtimeSinceStartup >= nextLog))
             {
                 lastId = id; nextLog = Time.realtimeSinceStartup + 5f;
-                Debug.Log($"[StaffRequired] 岗位诊断：{Stats.Line(id, r)}｜岗位 {r.Wp0}/{r.Wp1}/{r.Wp2}/{r.Wp3} 在编学历 {r.Ed0}/{r.Ed1}/{r.Ed2}/{r.Ed3} 全城失业 {u0}/{u1}/{u2}/{u3}｜{string.Join("；", why.ToArray())}" + (slowList.Count > 0 ? "｜慢通勤：" + string.Join("；", slowList.ToArray()) : ""));
+                var smx = Singleton<SimulationManager>.instance;
+                Debug.Log($"[StaffRequired] 岗位诊断（{(int)smx.m_currentDayTimeHour:00}:{(int)((smx.m_currentDayTimeHour % 1f) * 60):00} {(smx.m_isNightTime ? "夜" : "昼")}）：{Stats.Line(id, r)}｜岗位 {r.Wp0}/{r.Wp1}/{r.Wp2}/{r.Wp3} 在编学历 {r.Ed0}/{r.Ed1}/{r.Ed2}/{r.Ed3} 全城失业 {u0}/{u1}/{u2}/{u3}｜{string.Join("；", why.ToArray())}" + (slowList.Count > 0 ? "｜慢通勤：" + string.Join("；", slowList.ToArray()) : ""));
             }
         }
     }
