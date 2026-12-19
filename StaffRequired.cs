@@ -69,7 +69,7 @@ namespace StaffRequired
 
     public class Mod : IUserMod
     {
-        public string Name => "Staff Required 缺人停工 0.3.0";
+        public string Name => "Staff Required 缺人停工 0.3.1";
         public string Description => "员工到不了岗，楼就开不了工：交通差、没公交，工厂和服务都会受影响。所有有岗位的建筑同一套标准，按类型可选。";
 
         public void OnEnabled() { Settings.Load(); HarmonyHelper.DoOnHarmonyReady(Patcher.PatchAll); }
@@ -82,6 +82,7 @@ namespace StaffRequired
             UIx.Drop(g, "员工怎么算", new[] { "在编：招到人就算", "到岗·绝对：此刻在楼里才算", "到岗·对比全城平均：来不了才扣（推荐）" },
                 Mathf.Clamp(s.Mode, 0, 2), i => { s.Mode = i; Settings.Save(); });
             UIx.Slider(g, "停工线：有效人手低于 %（0 = 永不停工；建议先 0 再逐步调高）", 0f, 90f, 1f, s.StopBelowPercent, v => { s.StopBelowPercent = v; Settings.Save(); });
+            UIx.Slider(g, "全城平均到岗率低于 % 时暂停扣分（说明是作息或步速等全局问题，不是哪栋楼交通差；默认 15）", 0f, 50f, 1f, s.MinCityAtt, v => { s.MinCityAtt = v; Settings.Save(); });
             UIx.Slider(g, "到岗容差 %（本楼平滑到岗率不低于全城平均的这个比例就不扣；默认 60，越低越宽松）", 10f, 100f, 5f, s.AttTolerance, v => { s.AttTolerance = v; Settings.Save(); });
             UIx.Slider(g, "到岗率平滑 %（每次采样占多少权重；越小越稳，避免小楼人数一跳一跳）", 5f, 100f, 5f, s.AttSmooth, v => { s.AttSmooth = v; Settings.Save(); });
             UIx.Check(g, "只有通勤也比全城平均长才扣（确认是交通问题，不是作息碰巧）", s.RequireLongCommute, b => { s.RequireLongCommute = b; Settings.Save(); });
@@ -124,7 +125,7 @@ namespace StaffRequired
         public bool ShowIcon = true, ShowPanel = true, PanelPrivate = false, LogSelected = true, PanelCollapsed = false;
         public float PanelX = 360f, PanelY = 120f, SlowSec = 60f, BikeKm = 2f, WaitShare = 40f, NoBusFrames = 600f;
         public bool GiveUpNoBus = true, RequireLongCommute = true, TableCollapsed = false;
-        public float AttTolerance = 60f, AttSmooth = 15f, TableX = 420f, TableY = 80f, TableW = 900f, TableH = 560f, PanelW = 380f, PanelH = 360f;
+        public float MinCityAtt = 15f, AttTolerance = 60f, AttSmooth = 15f, TableX = 420f, TableY = 80f, TableW = 900f, TableH = 560f, PanelW = 380f, PanelH = 360f;
         public bool[] CatOn = AllOn();
         public int SettingsVersion = 0;
 
@@ -437,7 +438,7 @@ namespace StaffRequired
         internal static readonly Dictionary<uint, Commute> Lasts = new Dictionary<uint, Commute>();
         static readonly Dictionary<Type, FieldInfo[]> wpFields = new Dictionary<Type, FieldInfo[]>();
         public static float CityAtt = -1f;              // 全城平均到岗率（-1 = 还在标定）
-        public static float CityCommute = -1f; static int commuteSamples;   // 全城平均通勤秒数（-1 = 样本不够）
+        public static float CityCommute = -1f; static int commuteSamples; static uint nextGlobalWarn;   // 全城平均通勤秒数（-1 = 样本不够）
         static void AddCityCommute(float sec) { commuteSamples++; CityCommute = CityCommute < 0 ? sec : CityCommute * 0.98f + sec * 0.02f; if (commuteSamples < 30) { } }
         static long winPresent, winHired; static uint winStart;
         static readonly bool[] ourIcon = new bool[49152];
@@ -537,7 +538,10 @@ namespace StaffRequired
             float a = Mathf.Clamp01(s.AttSmooth / 100f);
             float attS = prev.Frame == 0 ? att : prev.AttS * (1f - a) + att * a;
             // 相对到岗：低于「全城平均 × 容差」才算来不了；容差以内的正常波动不扣（回应「用平均总有一半的楼低于平均」）
-            float rel = CityAtt <= 0f ? 1f : Mathf.Min(1f, attS / Mathf.Max(CityAtt * s.AttTolerance / 100f, 0.01f));
+            // 0.3.1：全城平均到岗率都很低（实测一局只有 5%，444 栋里 271 栋被停）= 全局问题，不按相对到岗扣
+            bool global = CityAtt >= 0f && CityAtt * 100f < s.MinCityAtt;
+            if (global && frame >= nextGlobalWarn) { nextGlobalWarn = frame + 8192; Debug.Log($"[StaffRequired] 警告：全城平均到岗率只有 {CityAtt * 100:0}%（低于 {s.MinCityAtt:0}%），像是作息、夜间或步速等全局原因，暂不按到岗扣分；在编不足仍照扣"); }
+            float rel = CityAtt <= 0f || global ? 1f : Mathf.Min(1f, attS / Mathf.Max(CityAtt * s.AttTolerance / 100f, 0.01f));
             float cAvg = cN > 0 ? cSum / cN : 0f;
             if (s.RequireLongCommute && rel < 1f && (CityCommute <= 0f || commuteSamples < 30 || cN == 0 || cAvg < CityCommute)) rel = 1f;   // 通勤不比全城长：不是交通问题，不扣
             float eff;
@@ -844,6 +848,7 @@ namespace StaffRequired
             { var wsc = Core.Workers(id); var cc = Singleton<CitizenManager>.instance; int[] k = new int[WorkState.Name.Length]; foreach (var w in wsc) k[WorkState.Of(w, cc.m_citizens.m_buffer, cc.m_instances.m_buffer)]++;
               sb.Append($"员工此刻：工作中 {k[0]}　来上班 {k[1]}　下班中 {k[2]}　在家 {k[3]}　在外面 {k[4]}\n"); }
             sb.Append($"到岗 {r.Present}　本楼到岗率 {r.Att * 100:0}%（平滑 {r.AttS * 100:0}%）\n");
+            if (Core.CityAtt >= 0 && Core.CityAtt * 100 < s.MinCityAtt) sb.Append($"⚠ 全城平均到岗率只有 {Core.CityAtt * 100:0}%：全局问题（作息/步速），暂不按到岗扣\n");
             sb.Append($"全城平均到岗率 {(Core.CityAtt < 0 ? "标定中" : (Core.CityAtt * 100).ToString("0") + "%")}，容差线 {(Core.CityAtt < 0 ? "-" : (Core.CityAtt * s.AttTolerance).ToString("0") + "%")}；全城平均通勤 {(Core.CityCommute < 0 ? "标定中" : Core.CityCommute.ToString("0") + " 秒")}\n");
             sb.Append($"平均通勤：{(r.CommuteN > 0 ? r.CommuteSec.ToString("0") + " 秒（游戏内，最近 " + r.CommuteN + " 次）" : "还没测到")}\n");
             sb.Append($"有效人手 {r.Eff * 100:0}% → {st[r.State]}（停工线 {s.StopBelowPercent}%，满效线 {s.FullAtPercent}%）\n");
