@@ -69,7 +69,7 @@ namespace StaffRequired
 
     public class Mod : IUserMod
     {
-        public string Name => "Staff Required 缺人停工 0.4.0";
+        public string Name => "Staff Required 缺人停工 0.4.1";
         public string Description => "员工到不了岗，楼就开不了工：交通差、没公交，工厂和服务都会受影响。所有有岗位的建筑同一套标准，按类型可选。";
 
         public void OnEnabled() { Settings.Load(); HarmonyHelper.DoOnHarmonyReady(Patcher.PatchAll); }
@@ -94,6 +94,14 @@ namespace StaffRequired
             UIx.Slider(sh, "第一班开始时间（游戏钟点，默认 6 点：三班为 6–14、14–22、22–6）", 0f, 23f, 1f, s.ShiftStart, v => { s.ShiftStart = v; Settings.Save(); });
             UIx.Slider(sh, "没测到通勤时提前几小时出门（游戏小时；测到了就按他自己上次通勤用时，默认 3）", 0.5f, 8f, 0.5f, s.LeadDefault, v => { s.LeadDefault = v; Settings.Save(); });
             UIx.Slider(sh, "最多提前几小时出门（通勤特别长的人也不超过这个，默认 10）", 2f, 16f, 1f, s.LeadMax, v => { s.LeadMax = v; Settings.Save(); });
+            var car = helper.AddGroup("私家车拥有率（原版只有少数人有车：成年人 20%；每人按市民编号固定，改了立即生效）");
+            string[] ages = { "儿童", "青少年", "青年", "成年人", "老人" };
+            for (int i = 0; i < 5; i++)
+            {
+                int k = i;
+                UIx.Slider(car, $"{ages[i]}有私家车的几率 %（原版 {Settings.CarVanilla[i]:0}；注意原版先判自行车，抽中骑车的人不开车）", 0f, 100f, 1f, s.CarPct[i], v => { s.CarPct[k] = v; Settings.Save(); });
+            }
+            car.AddButton("私家车几率恢复原版", () => { s.CarPct = (float[])Settings.CarVanilla.Clone(); Settings.Save(); Debug.Log("[StaffRequired] 私家车几率已恢复原版，重开设置页可看到新数值"); });
             var g2 = helper.AddGroup("「对比全城平均」口径专用（用到岗·绝对时不起作用）");
             UIx.Slider(g2, "全城平均到岗率低于 % 时暂停扣分（说明是作息或步速等全局问题，不是哪栋楼交通差；默认 15）", 0f, 50f, 1f, s.MinCityAtt, v => { s.MinCityAtt = v; Settings.Save(); });
             UIx.Slider(g2, "到岗容差 %（本楼平滑到岗率不低于全城平均的这个比例就不扣；默认 60，越低越宽松）", 10f, 100f, 5f, s.AttTolerance, v => { s.AttTolerance = v; Settings.Save(); });
@@ -138,6 +146,9 @@ namespace StaffRequired
         public bool Bonus = true, ShiftOn = true;
         public int Shifts = 3;
         public float ShiftStart = 6f, LeadDefault = 3f, LeadMax = 10f, CarJamSecPerKm = 150f;
+        // 0.4.1 私家车拥有率（%，按年龄段：儿童/青少年/青年/成年/老人）；默认 = 原版 GetCarProbability(AgeGroup) 的值（反汇编核过）
+        public float[] CarPct = { 0f, 5f, 15f, 20f, 10f };
+        public static readonly float[] CarVanilla = { 0f, 5f, 15f, 20f, 10f };
         public bool ShowIcon = true, ShowPanel = true, PanelPrivate = false, LogSelected = true, PanelCollapsed = false;
         public float PanelX = 360f, PanelY = 120f, SlowSec = 60f, BikeKm = 2f, WaitShare = 40f, NoBusFrames = 600f;
         public bool GiveUpNoBus = true, RequireLongCommute = true, TableCollapsed = false;
@@ -167,6 +178,7 @@ namespace StaffRequired
                 var n = AllOn(); if (I.CatOn != null) for (int i = 0; i < Math.Min(n.Length, I.CatOn.Length); i++) n[i] = I.CatOn[i];
                 I.CatOn = n;
             }
+            if (I.CarPct == null || I.CarPct.Length != 5) I.CarPct = (float[])CarVanilla.Clone();
             if (I.SettingsVersion < 2)
             {
                 // 0.1.x → 0.2.0：旧的「到岗」勾选换成新的「到岗（对比全城平均）」；旧的四大类开关作废，所有类型默认都开（同一套标准）
@@ -285,6 +297,13 @@ namespace StaffRequired
                 ok++;
             }
             catch (Exception e) { fail++; Debug.LogWarning($"[StaffRequired] 补丁失败 排班: {e.Message}"); }
+            // 0.4.1 私家车拥有率：ResidentAI.GetCarProbability 两个重载（(AgeGroup) 和 (ushort, ref CitizenInstance, AgeGroup)，后者调前者；都补，结果一样）
+            foreach (var cm in typeof(ResidentAI).GetMethods(DF))
+            {
+                if (cm.Name != "GetCarProbability") continue;
+                try { h.Patch(cm, null, HM(nameof(CarPostfix))); ok++; }
+                catch (Exception e) { fail++; Debug.LogWarning($"[StaffRequired] 补丁失败 私家车几率: {e.Message}"); }
+            }
             patched = true;
             Debug.Log($"[StaffRequired] Patching result: {(fail == 0 ? "Success" : "Partial")}，补丁 {ok} 个，失败 {fail} 个");
         }
@@ -316,6 +335,12 @@ namespace StaffRequired
             if (__state) activeService = 0;
             if (__exception != null) Stats.Error(__exception);
             return __exception;
+        }
+
+        static void CarPostfix(Citizen.AgeGroup ageGroup, ref int __result)
+        {
+            var p = Settings.I.CarPct; int i = (int)ageGroup;
+            if (p != null && i >= 0 && i < p.Length) __result = Mathf.Clamp(Mathf.RoundToInt(p[i]), 0, 100);
         }
 
         // ---- 排班 ----
