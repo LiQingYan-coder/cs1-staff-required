@@ -69,7 +69,7 @@ namespace StaffRequired
 
     public class Mod : IUserMod
     {
-        public string Name => "Staff Required 缺人停工 0.2.2";
+        public string Name => "Staff Required 缺人停工 0.2.3";
         public string Description => "员工到不了岗，楼就开不了工：交通差、没公交，工厂和服务都会受影响。所有有岗位的建筑同一套标准，按类型可选。";
 
         public void OnEnabled() { Settings.Load(); HarmonyHelper.DoOnHarmonyReady(Patcher.PatchAll); }
@@ -90,6 +90,9 @@ namespace StaffRequired
                 int k = i;
                 UIx.Check(c, Cats.Names[i], s.CatOn[i], b => { s.CatOn[k] = b; Settings.Save(); });
             }
+            var tg = helper.AddGroup("公共交通");
+            UIx.Check(tg, "线路一辆车都没有时，候车的人不再傻等（放弃坐车，原版会让他改走路或换方式）", s.GiveUpNoBus, b => { s.GiveUpNoBus = b; Settings.Save(); });
+            UIx.Slider(tg, "线路没车持续多久才让人放弃（模拟帧，60≈1秒；免得刚发车时误判）", 60f, 3600f, 60f, s.NoBusFrames, v => { s.NoBusFrames = v; Settings.Save(); });
             var p = helper.AddGroup("员工面板（点开建筑时显示）");
             UIx.Check(p, "显示员工面板（服务建筑）", s.ShowPanel, b => { s.ShowPanel = b; Settings.Save(); });
             UIx.Check(p, "商业/工业/办公也显示（原版已有员工栏，这里多了到岗和通勤）", s.PanelPrivate, b => { s.PanelPrivate = b; Settings.Save(); });
@@ -106,7 +109,7 @@ namespace StaffRequired
 
     public class Loading : LoadingExtensionBase
     {
-        public override void OnLevelLoaded(LoadMode mode) { Stats.Reset(); InspectorPanel.Create(); }
+        public override void OnLevelLoaded(LoadMode mode) { Stats.Reset(); Transit.Reset(); InspectorPanel.Create(); }
         public override void OnLevelUnloading() { InspectorPanel.Destroy(); Stats.Reset(); }
     }
 
@@ -115,7 +118,8 @@ namespace StaffRequired
         public int Mode = 2;
         public float StopBelowPercent = 25f, FullAtPercent = 75f;
         public bool ShowIcon = true, ShowPanel = true, PanelPrivate = false, LogSelected = true, PanelCollapsed = false;
-        public float PanelX = 360f, PanelY = 120f, SlowSec = 60f, BikeKm = 2f, WaitShare = 40f;
+        public float PanelX = 360f, PanelY = 120f, SlowSec = 60f, BikeKm = 2f, WaitShare = 40f, NoBusFrames = 600f;
+        public bool GiveUpNoBus = true;
         public bool[] CatOn = AllOn();
         public int SettingsVersion = 0;
 
@@ -506,6 +510,59 @@ namespace StaffRequired
                 u = units[u].m_nextUnit;
             }
             return l;
+        }
+    }
+
+    // ---------------- 没车的线路：候车的人放弃 ----------------
+    public class Threading : ThreadingExtensionBase
+    {
+        public override void OnAfterSimulationFrame()
+        {
+            try { Transit.Tick(); } catch (Exception e) { Stats.Error(e); }
+        }
+    }
+
+    public static class Transit
+    {
+        static readonly Dictionary<ushort, uint> emptySince = new Dictionary<ushort, uint>();
+        static readonly List<Vector3> deadStops = new List<Vector3>();
+        static readonly List<string> deadNames = new List<string>();
+        public static int GaveUp; static int lastLogged; static uint nextLog;
+        public static void Reset() { emptySince.Clear(); GaveUp = 0; lastLogged = 0; }
+
+        public static void Tick()
+        {
+            var sm = Singleton<SimulationManager>.instance; uint frame = sm.m_currentFrameIndex;
+            if ((frame & 255) != 0 || !Settings.I.GiveUpNoBus) return;
+            var tm = Singleton<TransportManager>.instance; var lines = tm.m_lines.m_buffer; var nodes = Singleton<NetManager>.instance.m_nodes.m_buffer;
+            deadStops.Clear(); deadNames.Clear();
+            for (ushort l = 1; l < tm.m_lines.m_size; l++)
+            {
+                if ((lines[l].m_flags & TransportLine.Flags.Created) == 0 || lines[l].m_stops == 0) { emptySince.Remove(l); continue; }
+                if (lines[l].CountVehicles(l) > 0) { emptySince.Remove(l); continue; }
+                uint since; if (!emptySince.TryGetValue(l, out since)) { emptySince[l] = frame; continue; }
+                if (frame - since < (uint)Settings.I.NoBusFrames) continue;
+                ushort st = lines[l].m_stops; int guard = 0;
+                do { deadStops.Add(nodes[st].m_position); st = TransportLine.GetNextStop(st); } while (st != 0 && st != lines[l].m_stops && guard++ < 1024);
+                if (deadNames.Count < 8) { string nm = ""; try { nm = tm.GetLineName(l); } catch { } deadNames.Add(string.IsNullOrEmpty(nm) ? "线路 " + lines[l].m_lineNumber : nm); }
+            }
+            if (deadStops.Count == 0) return;
+            var insts = Singleton<CitizenManager>.instance.m_instances.m_buffer; int n = 0;
+            for (int i = 1; i < insts.Length; i++)
+            {
+                if ((insts[i].m_flags & (CitizenInstance.Flags.Created | CitizenInstance.Flags.WaitingTransport)) != (CitizenInstance.Flags.Created | CitizenInstance.Flags.WaitingTransport)) continue;
+                Vector3 p = insts[i].GetLastFramePosition();
+                foreach (var d in deadStops)
+                    if ((d - p).sqrMagnitude < 400f)   // 站点 20 米内
+                    {
+                        // 让原版按「等烦了」处理：它会放弃这趟公交，改走路或换方式（原版 HumanAI 逐帧里会读写 m_waitCounter，已核）
+                        insts[i].m_waitCounter = 255;
+                        insts[i].m_flags |= CitizenInstance.Flags.BoredOfWaiting;
+                        n++; break;
+                    }
+            }
+            GaveUp += n;
+            if (n > 0 && frame >= nextLog) { nextLog = frame + 4096; Debug.Log($"[StaffRequired] 公交：{deadNames.Count} 条线路一辆车都没有（{string.Join("、", deadNames.ToArray())}），这次让站点附近 {n} 个候车的人放弃等车（累计 {GaveUp}）"); }
         }
     }
 
