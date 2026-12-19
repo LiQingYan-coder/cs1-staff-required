@@ -30,7 +30,7 @@ namespace StaffRequired
 {
     public class Mod : IUserMod
     {
-        public string Name => "Staff Required 缺人停工 0.2.0";
+        public string Name => "Staff Required 缺人停工 0.2.1";
         public string Description => "员工到不了岗，楼就开不了工：交通差、没公交，工厂和服务都会受影响。所有有岗位的建筑同一套标准，按类型可选。";
 
         public void OnEnabled() { Settings.Load(); HarmonyHelper.DoOnHarmonyReady(Patcher.PatchAll); }
@@ -55,9 +55,13 @@ namespace StaffRequired
             p.AddCheckbox("显示员工面板（服务建筑）", s.ShowPanel, b => { s.ShowPanel = b; Settings.Save(); });
             p.AddCheckbox("商业/工业/办公也显示（原版已有员工栏，这里多了到岗和通勤）", s.PanelPrivate, b => { s.PanelPrivate = b; Settings.Save(); });
             p.AddCheckbox("选中建筑时每 5 秒往日志写一行岗位诊断", s.LogSelected, b => { s.LogSelected = b; Settings.Save(); });
+            p.AddSlider("通勤超过多少秒算慢（常速下的真实秒数）", 10f, 600f, 5f, s.SlowSec, v => { s.SlowSec = v; Settings.Save(); });
+            p.AddSlider("建议骑自行车的距离上限（公里，家到单位直线）", 0.5f, 6f, 0.25f, s.BikeKm, v => { s.BikeKm = v; Settings.Save(); });
+            p.AddSlider("等车占通勤时间超过 % 就提示「班次不够」", 10f, 90f, 5f, s.WaitShare, v => { s.WaitShare = v; Settings.Save(); });
             p.AddButton("面板位置复位", () => { s.PanelX = 360f; s.PanelY = 120f; s.PanelCollapsed = false; Settings.Save(); InspectorPanel.ResetPos(); });
             p.AddButton("恢复全部默认值", () => { Settings.I = new Settings(); Settings.Save(); Debug.Log("[StaffRequired] 已恢复默认值，重开设置页可看到新数值"); });
             p.AddButton("把当前统计写进日志", () => Debug.Log(Stats.Summary(true)));
+            p.AddButton("把选中建筑所有员工的通勤写进日志", () => Debug.Log(Stats.CommuteDump()));
         }
     }
 
@@ -72,7 +76,7 @@ namespace StaffRequired
         public int Mode = 2;
         public float StopBelowPercent = 25f, FullAtPercent = 75f;
         public bool ShowIcon = true, ShowPanel = true, PanelPrivate = false, LogSelected = true, PanelCollapsed = false;
-        public float PanelX = 360f, PanelY = 120f;
+        public float PanelX = 360f, PanelY = 120f, SlowSec = 60f, BikeKm = 2f, WaitShare = 40f;
         public bool[] CatOn = AllOn();
         public int SettingsVersion = 0;
 
@@ -258,9 +262,70 @@ namespace StaffRequired
         public int Wp0, Wp1, Wp2, Wp3, Ed0, Ed1, Ed2, Ed3;
     }
 
+    // 一次通勤：按方式分段计帧（每次评估这栋楼时采样一次，精度约 256 帧）
+    public class Trip { public uint Start, LastSample; public byte Cur; public uint[] T = new uint[6]; public int Kinds; }
+    public class Commute { public float Sec; public uint[] T = new uint[6]; public int Kinds; public float Km; public uint Frame; public ushort Work; }
+    public static class Modes
+    {
+        public const byte Walk = 0, Wait = 1, Transit = 2, Car = 3, Bike = 4, Taxi = 5;
+        public static readonly string[] Name = { "步行", "等车", "公共交通", "开车", "自行车", "出租车" };
+        public static readonly string[] Kind = { "公交车", "地铁", "火车", "有轨电车", "无轨电车", "渡轮", "单轨", "缆车", "飞艇/直升机/飞机" };
+        public static float Minutes(uint frames) { try { return frames * SimulationManager.DAYTIME_FRAME_TO_HOUR * 60f; } catch { return frames / 60f; } }
+        public static string Dur(uint frames) { float m = Minutes(frames); int h = (int)(m / 60); return (h > 0 ? h + " 小时 " : "") + ((int)(m % 60)) + " 分"; }
+        // 当前在用什么方式；kind 返回公共交通的种类位
+        public static byte Detect(uint c, Citizen[] cits, CitizenInstance[] insts, out int kind)
+        {
+            kind = 0;
+            ushort v = cits[c].m_vehicle;
+            if (v != 0)
+            {
+                var vi = Singleton<VehicleManager>.instance.m_vehicles.m_buffer[v].Info;
+                var ai = vi != null ? vi.m_vehicleAI : null;
+                if (ai is BicycleAI) return Bike;
+                if (ai is TaxiAI) return Taxi;
+                if (ai is PassengerCarAI) return Car;
+                if (ai is BusAI) kind = 1; else if (ai is MetroTrainAI) kind = 2; else if (ai is PassengerTrainAI) kind = 4; else if (ai is TramAI) kind = 8;
+                else if (ai is TrolleybusAI) kind = 16; else if (ai is PassengerFerryAI || ai is PassengerShipAI) kind = 32; else if (vi != null && vi.m_vehicleType == VehicleInfo.VehicleType.Monorail) kind = 64;
+                else if (ai is CableCarAI) kind = 128; else kind = 256;
+                return Transit;
+            }
+            ushort i = cits[c].m_instance;
+            if (i != 0)
+            {
+                var fl = insts[i].m_flags;
+                if ((fl & (CitizenInstance.Flags.WaitingTransport | CitizenInstance.Flags.WaitingTaxi)) != 0) return Wait;
+                if ((fl & CitizenInstance.Flags.RidingBicycle) != 0) return Bike;
+            }
+            return Walk;
+        }
+        public static string KindNames(int k) { var l = new List<string>(); for (int b = 0; b < Kind.Length; b++) if ((k & (1 << b)) != 0) l.Add(Kind[b]); return string.Join("+", l.ToArray()); }
+        public static byte Main(uint[] t) { byte best = Walk; uint bv = 0; for (byte m = 2; m < 6; m++) if (t[m] > bv) { bv = t[m]; best = m; } return best; }
+        public static string Describe(Commute c)
+        {
+            uint tot = 0; foreach (var x in c.T) tot += x; if (tot == 0) tot = 1;
+            byte mm = Main(c.T);
+            string main = mm == Transit ? "公共交通（" + KindNames(c.Kinds) + "）" : Name[mm];
+            var parts = new List<string>();
+            for (byte m = 0; m < 6; m++) if (c.T[m] > 0) parts.Add($"{Name[m]} {c.T[m] * 100 / tot}%");
+            return main + "｜" + string.Join("，", parts.ToArray());
+        }
+        public static string Advice(Commute c)
+        {
+            var s = Settings.I; uint tot = 0; foreach (var x in c.T) tot += x; if (tot == 0) return "";
+            bool slow = c.Sec > s.SlowSec; byte mm = Main(c.T);
+            if (c.T[Wait] * 100f / tot > s.WaitShare) return $"等车占 {c.T[Wait] * 100 / tot}%：班次不够或线路绕，加车/改线";
+            if (!slow) return "通勤还行";
+            if (mm == Walk) return c.Km <= s.BikeKm ? $"走路太慢，{c.Km:0.0} 公里内：修自行车道、让他骑车" : $"走路太慢，{c.Km:0.0} 公里：在家和单位附近加公交";
+            if (mm == Bike) return $"骑车也慢（{c.Km:0.0} 公里）：太远了，加公交";
+            if (mm == Car || mm == Taxi) return "开车也慢：路上堵，考虑公交/地铁分流";
+            return "坐公交也慢：线路绕或换乘多，考虑直达线或地铁";
+        }
+    }
+
     public static class Core
     {
-        static readonly uint[] commuteStart = new uint[CitizenManager.MAX_CITIZEN_COUNT];
+        internal static readonly Dictionary<uint, Trip> Trips = new Dictionary<uint, Trip>();
+        internal static readonly Dictionary<uint, Commute> Lasts = new Dictionary<uint, Commute>();
         static readonly Dictionary<Type, FieldInfo[]> wpFields = new Dictionary<Type, FieldInfo[]>();
         public static float CityAtt = -1f;              // 全城平均到岗率（-1 = 还在标定）
         static long winPresent, winHired; static uint winStart;
@@ -311,18 +376,40 @@ namespace StaffRequired
                         hired++;
                         switch (cits[c].EducationLevel) { case Citizen.Education.Uneducated: e0++; break; case Citizen.Education.OneSchool: e1++; break; case Citizen.Education.TwoSchools: e2++; break; default: e3++; break; }
                         var loc = cits[c].CurrentLocation;
+                        Trip tr;
+                        lock (Trips) Trips.TryGetValue(c, out tr);
                         if (loc == Citizen.Location.Work)
                         {
                             present++;
-                            if (commuteStart[c] != 0) { float sec = (frame - commuteStart[c]) / 60f; if (sec > 0 && sec < 3600) { cSum += sec; cN++; } commuteStart[c] = 0; }
+                            if (tr != null)
+                            {
+                                tr.T[tr.Cur] += frame - tr.LastSample;
+                                float sec = (frame - tr.Start) / 60f;
+                                if (sec > 0 && sec < 3600)
+                                {
+                                    cSum += sec; cN++;
+                                    ushort hb = cits[c].m_homeBuilding; var bsx = Singleton<BuildingManager>.instance.m_buildings.m_buffer;
+                                    float km = hb != 0 ? (bsx[hb].m_position - b.m_position).magnitude / 1000f : 0f;
+                                    lock (Lasts) Lasts[c] = new Commute { Sec = sec, T = tr.T, Kinds = tr.Kinds, Km = km, Frame = frame, Work = id };
+                                }
+                                lock (Trips) Trips.Remove(c);
+                            }
                         }
                         else if (loc == Citizen.Location.Moving)
                         {
                             ushort ii = cits[c].m_instance;
-                            if (ii != 0 && insts[ii].m_targetBuilding == id) { commuting++; if (commuteStart[c] == 0) commuteStart[c] = frame; }
-                            else commuteStart[c] = 0;
+                            bool toWork = (ii != 0 && insts[ii].m_targetBuilding == id) || (cits[c].m_vehicle != 0 && tr != null);
+                            if (toWork)
+                            {
+                                commuting++;
+                                int kind; byte mode = Modes.Detect(c, cits, insts, out kind);
+                                if (tr == null) { tr = new Trip { Start = frame, LastSample = frame, Cur = mode }; lock (Trips) Trips[c] = tr; }
+                                else { tr.T[tr.Cur] += frame - tr.LastSample; tr.LastSample = frame; tr.Cur = mode; }
+                                tr.Kinds |= kind;
+                            }
+                            else if (tr != null) lock (Trips) Trips.Remove(c);
                         }
-                        else commuteStart[c] = 0;
+                        else if (tr != null) lock (Trips) Trips.Remove(c);
                     }
                 }
                 u = units[u].m_nextUnit;
@@ -364,7 +451,23 @@ namespace StaffRequired
             return factor;
         }
 
-        public static void ClearIcons() { Array.Clear(ourIcon, 0, ourIcon.Length); }
+        public static void ClearIcons() { Array.Clear(ourIcon, 0, ourIcon.Length); lock (Trips) Trips.Clear(); lock (Lasts) Lasts.Clear(); }
+
+        // 某栋楼的员工（市民 ID）
+        public static List<uint> Workers(ushort id)
+        {
+            var l = new List<uint>();
+            var cm = Singleton<CitizenManager>.instance; var units = cm.m_units.m_buffer; var cits = cm.m_citizens.m_buffer;
+            uint u = Singleton<BuildingManager>.instance.m_buildings.m_buffer[id].m_citizenUnits; int guard = 0;
+            while (u != 0 && guard++ < 524288)
+            {
+                if ((units[u].m_flags & CitizenUnit.Flags.Work) != 0)
+                    foreach (var c in new[] { units[u].m_citizen0, units[u].m_citizen1, units[u].m_citizen2, units[u].m_citizen3, units[u].m_citizen4 })
+                        if (c != 0 && !cits[c].Dead && cits[c].m_workBuilding == id) l.Add(c);
+                u = units[u].m_nextUnit;
+            }
+            return l;
+        }
     }
 
     // ---------------- 统计与日志 ----------------
@@ -387,6 +490,19 @@ namespace StaffRequired
         public static string Line(ushort id, Rec r) =>
             $"{r.Name}（{Cats.Names[r.Cat].Split('（')[0]}）有效人手 {r.Eff * 100:0}% {StateName[r.State]}｜在编 {r.Hired}/{r.Wp} 到岗 {r.Present} 在路上 {r.Commuting}｜通勤 {(r.CommuteN > 0 ? r.CommuteSec.ToString("0") + " 秒" : "未测到")}";
 
+        public static string CommuteDump()
+        {
+            ushort id = 0; try { id = WorldInfoPanel.GetCurrentInstanceID().Building; } catch { }
+            if (id == 0) return "[StaffRequired] 员工通勤：没有选中建筑";
+            var sb = new StringBuilder($"[StaffRequired] 员工通勤：{Singleton<BuildingManager>.instance.GetBuildingName(id, InstanceID.Empty)}");
+            foreach (var c in Core.Workers(id))
+            {
+                Commute cm; bool has; lock (Core.Lasts) has = Core.Lasts.TryGetValue(c, out cm);
+                sb.Append("\n   ").Append(Singleton<CitizenManager>.instance.GetCitizenName(c)).Append("：").Append(has ? $"{cm.Sec:0} 秒 {cm.Km:0.0}km {Modes.Describe(cm)} → {Modes.Advice(cm)}" : "还没测到");
+            }
+            return sb.ToString();
+        }
+
         public static string Summary(bool all)
         {
             int[] n = new int[4]; var list = new List<KeyValuePair<ushort, Rec>>();
@@ -407,6 +523,7 @@ namespace StaffRequired
         UILabel title, body, legend, mini; UIButton collapseBtn; UIDragHandle drag;
         readonly List<UIComponent> fixedParts = new List<UIComponent>();
         float next, nextLog; ushort lastId;
+        bool showList; UIButton listBtn; readonly List<UIButton> rows = new List<UIButton>(); readonly List<uint> rowCit = new List<uint>();
         const float FullHeight = 330f, CollapsedHeight = 40f;
 
         public static void Create() { if (inst == null) inst = (InspectorPanel)UIView.GetAView().AddUIComponent(typeof(InspectorPanel)); }
@@ -431,7 +548,18 @@ namespace StaffRequired
             body.autoSize = false; body.wordWrap = true; body.width = 356; body.height = 230;
             legend = AddUIComponent<UILabel>(); legend.isInteractive = false; legend.textScale = 0.65f; legend.relativePosition = new Vector3(12, 272);
             legend.autoSize = false; legend.wordWrap = true; legend.width = 356; legend.height = 54;
-            legend.text = "图例：有效人手 = 在编率 ×（本楼到岗率 ÷ 全城平均到岗率），低于停工线就停工。按住面板空白处可拖动。学历按员工本人统计（高学历可能顶低学历岗位）。";
+            legend.text = "「员工通勤」按钮看每个人怎么来上班、花多久和建议（点名字跳过去）。图例：有效人手 = 在编率 ×（本楼到岗率 ÷ 全城平均到岗率），低于停工线就停工。按住面板空白处可拖动。学历按员工本人统计（高学历可能顶低学历岗位）。";
+            listBtn = AddUIComponent<UIButton>(); listBtn.width = 92; listBtn.height = 22; listBtn.relativePosition = new Vector3(width - 134, 8); listBtn.textScale = 0.7f;
+            listBtn.normalBgSprite = "ButtonMenu"; listBtn.hoveredBgSprite = "ButtonMenuHovered"; listBtn.text = "员工通勤";
+            listBtn.eventClick += (c, p) => { showList = !showList; next = 0; };
+            for (int i = 0; i < 12; i++)
+            {
+                var b = AddUIComponent<UIButton>(); b.width = 356; b.height = 18; b.relativePosition = new Vector3(12, 40 + i * 19);
+                b.textScale = 0.62f; b.textHorizontalAlignment = UIHorizontalAlignment.Left; b.textPadding = new RectOffset(4, 2, 3, 0);
+                b.normalBgSprite = "ButtonMenu"; b.hoveredBgSprite = "ButtonMenuHovered"; b.isVisible = false;
+                int idx = i; b.eventClick += (c, p) => JumpTo(idx);
+                rows.Add(b); rowCit.Add(0);
+            }
             fixedParts.Add(drag); fixedParts.Add(title); fixedParts.Add(collapseBtn); fixedParts.Add(mini);
             ApplyCollapse();
         }
@@ -446,10 +574,51 @@ namespace StaffRequired
         void ApplyCollapse()
         {
             bool col = Settings.I.PanelCollapsed;
-            body.isVisible = !col; legend.isVisible = !col; mini.isVisible = col;
+            body.isVisible = !col && !showList; legend.isVisible = !col; mini.isVisible = col; if (listBtn != null) listBtn.isVisible = !col;
+            foreach (var b in rows) if (col || !showList) b.isVisible = false;
             height = col ? CollapsedHeight : FullHeight; drag.height = height;
             collapseBtn.text = col ? "＋" : "－";
             ClampOnScreen();
+        }
+
+        void JumpTo(int idx)
+        {
+            if (idx >= rowCit.Count || rowCit[idx] == 0) return;
+            var cam = ToolsModifierControl.cameraController; if (cam == null) return;
+            uint c = rowCit[idx]; var cits = Singleton<CitizenManager>.instance.m_citizens.m_buffer;
+            ushort i = cits[c].m_instance;
+            if (i != 0) { var id = InstanceID.Empty; id.Citizen = c; cam.SetTarget(id, Singleton<CitizenManager>.instance.m_instances.m_buffer[i].GetLastFramePosition(), true); }
+            else { ushort hb = cits[c].GetBuildingByLocation(); if (hb == 0) hb = cits[c].m_homeBuilding; if (hb != 0) { var id = InstanceID.Empty; id.Building = hb; cam.SetTarget(id, Singleton<BuildingManager>.instance.m_buildings.m_buffer[hb].m_position, true); } }
+        }
+
+        void FillList(ushort bid)
+        {
+            var ws = Core.Workers(bid);
+            var items = new List<KeyValuePair<uint, string>>();
+            var order = new List<KeyValuePair<float, uint>>();
+            foreach (var c in ws)
+            {
+                Commute cm; Trip tr; bool has; lock (Core.Lasts) has = Core.Lasts.TryGetValue(c, out cm); lock (Core.Trips) Core.Trips.TryGetValue(c, out tr);
+                float key = has ? cm.Sec : tr != null ? (Singleton<SimulationManager>.instance.m_currentFrameIndex - tr.Start) / 60f : -1f;
+                order.Add(new KeyValuePair<float, uint>(key, c));
+            }
+            order.Sort((a, b) => b.Key.CompareTo(a.Key));
+            var cmg = Singleton<CitizenManager>.instance;
+            for (int i = 0; i < rows.Count; i++)
+            {
+                bool show = i < order.Count; rows[i].isVisible = show; rowCit[i] = show ? order[i].Value : 0;
+                if (!show) continue;
+                uint c = order[i].Value; string nm = cmg.GetCitizenName(c) ?? "市民";
+                Commute cm; Trip tr; bool has; lock (Core.Lasts) has = Core.Lasts.TryGetValue(c, out cm); lock (Core.Trips) Core.Trips.TryGetValue(c, out tr);
+                string line;
+                if (tr != null) line = $"{nm}　正在路上 {(Singleton<SimulationManager>.instance.m_currentFrameIndex - tr.Start) / 60f:0} 秒（{Modes.Name[tr.Cur]}）";
+                else if (has) line = $"{nm}　{cm.Sec:0} 秒（游戏内 {Modes.Dur((uint)(cm.Sec * 60))}）{cm.Km:0.0}km　{Modes.Describe(cm)}　→ {Modes.Advice(cm)}";
+                else line = $"{nm}　还没测到通勤";
+                rows[i].text = line;
+                rows[i].textColor = has && cm.Sec > Settings.I.SlowSec ? new Color(1f, 0.6f, 0.4f) : Color.white;
+                rows[i].tooltip = line;
+            }
+            if (order.Count > rows.Count) rows[rows.Count - 1].text += $"　……共 {order.Count} 人，全部写进日志用设置页按钮";
         }
 
         public override void Update()
@@ -488,11 +657,18 @@ namespace StaffRequired
             }
             if (Core.CityAtt > 0 && r.Hired > 0 && r.Att < Core.CityAtt * 0.5f) why.Add($"员工来不了：到岗率只有全城平均的 {r.Att / Core.CityAtt * 100:0}%{(r.CommuteN > 0 ? "，通勤 " + r.CommuteSec.ToString("0") + " 秒" : "")}，检查道路、公交");
             sb.Append("诊断：").Append(why.Count > 0 ? string.Join("；", why.ToArray()) : "没有发现问题");
+            // 通勤方式占比（最近测到的员工）
+            var wsx = Core.Workers(id); uint[] mt = new uint[6]; int mn = 0; var slowList = new List<string>();
+            foreach (var c in wsx) { Commute cm; bool got; lock (Core.Lasts) got = Core.Lasts.TryGetValue(c, out cm); if (!got) continue; mn++; mt[Modes.Main(cm.T)]++; if (cm.Sec > s.SlowSec && slowList.Count < 5) slowList.Add($"{Singleton<CitizenManager>.instance.GetCitizenName(c)} {cm.Sec:0}秒 {Modes.Name[Modes.Main(cm.T)]} {cm.Km:0.0}km：{Modes.Advice(cm)}"); }
+            if (mn > 0) { sb.Append($"\n通勤方式（{mn} 人）："); for (int m = 0; m < 6; m++) if (m != 1 && mt[m] > 0) sb.Append($"{Modes.Name[m]} {mt[m] * 100 / mn}%　"); }
             body.text = sb.ToString();
+            body.isVisible = !showList && !s.PanelCollapsed;
+            listBtn.text = showList ? "返回概况" : "员工通勤";
+            if (showList && !s.PanelCollapsed) FillList(id); else foreach (var b in rows) b.isVisible = false;
             if (s.LogSelected && (id != lastId || Time.realtimeSinceStartup >= nextLog))
             {
                 lastId = id; nextLog = Time.realtimeSinceStartup + 5f;
-                Debug.Log($"[StaffRequired] 岗位诊断：{Stats.Line(id, r)}｜岗位 {r.Wp0}/{r.Wp1}/{r.Wp2}/{r.Wp3} 在编学历 {r.Ed0}/{r.Ed1}/{r.Ed2}/{r.Ed3} 全城失业 {u0}/{u1}/{u2}/{u3}｜{string.Join("；", why.ToArray())}");
+                Debug.Log($"[StaffRequired] 岗位诊断：{Stats.Line(id, r)}｜岗位 {r.Wp0}/{r.Wp1}/{r.Wp2}/{r.Wp3} 在编学历 {r.Ed0}/{r.Ed1}/{r.Ed2}/{r.Ed3} 全城失业 {u0}/{u1}/{u2}/{u3}｜{string.Join("；", why.ToArray())}" + (slowList.Count > 0 ? "｜慢通勤：" + string.Join("；", slowList.ToArray()) : ""));
             }
         }
     }
