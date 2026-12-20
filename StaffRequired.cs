@@ -69,7 +69,7 @@ namespace StaffRequired
 
     public class Mod : IUserMod
     {
-        public string Name => "Staff Required 缺人停工 0.5.4";
+        public string Name => "Staff Required 缺人停工 0.5.5";
         public string Description => "员工到不了岗，楼就开不了工：交通差、没公交，工厂和服务都会受影响。所有有岗位的建筑同一套标准，按类型可选。";
 
         public void OnEnabled() { Settings.Load(); HarmonyHelper.DoOnHarmonyReady(Patcher.PatchAll); }
@@ -594,7 +594,37 @@ namespace StaffRequired
             int kind; byte m = Modes.Detect(c, cits, insts, out kind);
             string how = m == Modes.Transit ? Modes.KindNames(kind) : Modes.Name[m];
             int pct = st == 1 ? Progress(c, cits, insts) : -1;
-            return Name[st] + "·" + how + (pct >= 0 ? $" {pct}%" : "");
+            string ph = st == 1 ? Phase(c, cits, insts) : null;
+            return Name[st] + "·" + how + (ph != null ? " " + ph : pct >= 0 ? $" {pct}%" : "");
+        }
+        // 0.5.5（用户 2026-12-20「一直 0%」）：0% 有好几种原因，分开写清楚；返回 null = 正常在路上，用百分比
+        public static string Phase(uint c, Citizen[] cits, CitizenInstance[] insts)
+        {
+            ushort i = cits[c].m_instance; if (i == 0) return cits[c].m_vehicle != 0 ? null : "还没出门";
+            var f = insts[i].m_flags;
+            if ((f & CitizenInstance.Flags.WaitingPath) != 0) return "在等寻路";
+            if ((f & CitizenInstance.Flags.WaitingTransport) != 0) return "在等公交";
+            if ((f & CitizenInstance.Flags.WaitingTaxi) != 0) return "在等出租车";
+            if ((f & (CitizenInstance.Flags.TryingSpawnVehicle | CitizenInstance.Flags.EnteringVehicle)) != 0) return "正在取车/上车";
+            if ((f & CitizenInstance.Flags.InsideBuilding) != 0 && cits[c].m_vehicle == 0) return "还在楼里没出来";
+            int p = Progress(c, cits, insts); if (p < 0) return "位置未知";
+            if (p == 0)
+            {
+                float left, total; Dist(c, cits, insts, out left, out total);
+                if (left > total * 1.02f) return $"绕路中（离单位 {left / 1000f:0.0} km，比出发时还远）";
+            }
+            return null;
+        }
+        static void Dist(uint c, Citizen[] cits, CitizenInstance[] insts, out float left, out float total)
+        {
+            left = total = 0f;
+            ushort wb = cits[c].m_workBuilding, i = cits[c].m_instance; if (wb == 0 || i == 0) return;
+            var bs = Singleton<BuildingManager>.instance.m_buildings.m_buffer;
+            ushort src = insts[i].m_sourceBuilding; if (src == 0 || src == wb) src = cits[c].m_homeBuilding; if (src == 0) return;
+            ushort v = cits[c].m_vehicle;
+            Vector3 pos = v != 0 ? Singleton<VehicleManager>.instance.m_vehicles.m_buffer[v].GetLastFramePosition() : insts[i].GetLastFramePosition();
+            Vector3 w = bs[wb].m_position, s = bs[src].m_position;
+            total = new Vector2(w.x - s.x, w.z - s.z).magnitude; left = new Vector2(w.x - pos.x, w.z - pos.z).magnitude;
         }
         // 0.5.1 通勤进度（用户 2026-12-20：只看累计时间看不出走到哪了）：按直线距离算，1 −（此刻到单位）÷（出发楼到单位）。
         // 坐车/骑车时人的实体位置不更新，改用所在车辆的位置。绕路时会先低后高，只是参考；-1 = 算不出来。
@@ -1228,7 +1258,7 @@ namespace StaffRequired
                 var cz = Singleton<CitizenManager>.instance; string wst = WorkState.Text(c, cz.m_citizens.m_buffer, cz.m_instances.m_buffer);
                 nm = $"[{wst}] " + nm;
                 if (Settings.I.ShiftOn && Shift.IsShiftBuilding(bid)) nm += $"（{Shift.Name(c)}）";
-                if (tr != null) { int pc = WorkState.Progress(c, cz.m_citizens.m_buffer, cz.m_instances.m_buffer); line = $"{nm}　正在路上{(pc >= 0 ? $" 已走 {pc}%" : "")}，用时 {Modes.Dur(Singleton<SimulationManager>.instance.m_currentFrameIndex - tr.Start)}（{Modes.Name[tr.Cur]}）"; }
+                if (tr != null) { int pc = WorkState.Progress(c, cz.m_citizens.m_buffer, cz.m_instances.m_buffer); string ph = WorkState.Phase(c, cz.m_citizens.m_buffer, cz.m_instances.m_buffer); line = $"{nm}　正在路上{(ph != null ? "，" + ph : pc >= 0 ? $" 已走 {pc}%" : "")}，用时 {Modes.Dur(Singleton<SimulationManager>.instance.m_currentFrameIndex - tr.Start)}（{Modes.Name[tr.Cur]}）"; }
                 else if (has) line = $"{nm}　{Modes.Dur((uint)(cm.Sec * 60))} {cm.Km:0.0}km　{Modes.Describe(cm)}　→ {Modes.Advice(cm)}";
                 else line = $"{nm}　还没测到通勤";
                 rows[i].text = line;
@@ -1315,6 +1345,16 @@ namespace StaffRequired
                 lastId = id; nextLog = Time.realtimeSinceStartup + 5f;
                 var smx = Singleton<SimulationManager>.instance;
                 string core = $"{Stats.Line(id, r)}｜岗位 {r.Wp0}/{r.Wp1}/{r.Wp2}/{r.Wp3} 在编学历 {r.Ed0}/{r.Ed1}/{r.Ed2}/{r.Ed3}｜{string.Join("；", why.ToArray())}" + (slowList.Count > 0 ? "｜慢通勤：" + string.Join("；", slowList.ToArray()) : "");
+                // 0.5.5：来上班却 0% 的人，把实体标志写出来，下次看日志就知道卡在哪一步
+                var zl = new List<string>(); var czx = Singleton<CitizenManager>.instance;
+                foreach (var c in wsx)
+                {
+                    if (zl.Count >= 5) break;
+                    if (WorkState.Of(c, czx.m_citizens.m_buffer, czx.m_instances.m_buffer) != 1 || WorkState.Progress(c, czx.m_citizens.m_buffer, czx.m_instances.m_buffer) > 0) continue;
+                    ushort ii = czx.m_citizens.m_buffer[c].m_instance;
+                    zl.Add($"{czx.GetCitizenName(c)}（{WorkState.Phase(c, czx.m_citizens.m_buffer, czx.m_instances.m_buffer) ?? "0%"}，实体标志 0x{(ii != 0 ? (uint)czx.m_instances.m_buffer[ii].m_flags : 0u):X}，车 {czx.m_citizens.m_buffer[c].m_vehicle}，出发楼 {(ii != 0 ? czx.m_instances.m_buffer[ii].m_sourceBuilding : 0)}）");
+                }
+                if (zl.Count > 0) core += "｜进度 0%：" + string.Join("；", zl.ToArray());
                 // 0.4.0：内容没变就不重复写（原来每 5 秒一行一模一样的，刷屏）；最多 60 秒补写一次；0.5.2：游戏暂停（帧没动）时不补写
                 uint fnow = smx.m_currentFrameIndex;
                 if (fnow != lastLoggedFrame && (core != lastLogged || Time.realtimeSinceStartup >= lastLoggedAt + 60f))
