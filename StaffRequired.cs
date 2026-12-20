@@ -69,7 +69,7 @@ namespace StaffRequired
 
     public class Mod : IUserMod
     {
-        public string Name => "Staff Required 缺人停工 0.5.1";
+        public string Name => "Staff Required 缺人停工 0.5.2";
         public string Description => "员工到不了岗，楼就开不了工：交通差、没公交，工厂和服务都会受影响。所有有岗位的建筑同一套标准，按类型可选。";
 
         public void OnEnabled() { Settings.Load(); HarmonyHelper.DoOnHarmonyReady(Patcher.PatchAll); }
@@ -141,7 +141,7 @@ namespace StaffRequired
 
     public class Loading : LoadingExtensionBase
     {
-        public override void OnLevelLoaded(LoadMode mode) { Stats.Reset(); Transit.Reset(); JobHop.Reset(); InspectorPanel.Create(); TablePanel.Create(); }
+        public override void OnLevelLoaded(LoadMode mode) { Stats.Reset(); Transit.Reset(); JobHop.Reset(); ZBridge.Reset(); InspectorPanel.Create(); TablePanel.Create(); }
         public override void OnLevelUnloading() { InspectorPanel.Destroy(); TablePanel.Destroy(); Stats.Reset(); }
     }
 
@@ -387,13 +387,17 @@ namespace StaffRequired
             __state = 0;
             try
             {
-                var s = Settings.I; if (!s.ShiftOn) return true;
+                var s = Settings.I;
                 ushort wb = data.m_workBuilding; if (wb == 0 || data.m_homeBuilding == 0) return true;
+                bool alert = ZBridge.RedAlert;   // 0.5.2 丧尸 mod 的「红色警报」：城市服务不分班次全员到岗
+                if (!s.ShiftOn && !alert) return true;
                 const Citizen.Flags skip = Citizen.Flags.Dead | Citizen.Flags.Sick | Citizen.Flags.Arrested | Citizen.Flags.Evacuating | Citizen.Flags.MovingIn | Citizen.Flags.Student | Citizen.Flags.Tourist;
                 if ((data.m_flags & skip) != 0) return true;
                 if (!Shift.IsShiftBuilding(wb)) return true;
                 bool free = data.m_instance == 0 && data.m_vehicle == 0;
-                bool inShift, goNow; Shift.When(citizenID, wb, out inShift, out goNow);
+                bool inShift, goNow;
+                if (alert) { inShift = goNow = true; if (ZBridge.IsZombie(citizenID)) return true; }
+                else Shift.When(citizenID, wb, out inShift, out goNow);
                 switch (data.CurrentLocation)
                 {
                     case Citizen.Location.Home:
@@ -675,7 +679,7 @@ namespace StaffRequired
                     for (int i = 0; i < 5; i++)
                     {
                         uint c = i == 0 ? units[u].m_citizen0 : i == 1 ? units[u].m_citizen1 : i == 2 ? units[u].m_citizen2 : i == 3 ? units[u].m_citizen3 : units[u].m_citizen4;
-                        if (c == 0 || cits[c].Dead || cits[c].m_workBuilding != id) continue;
+                        if (c == 0 || cits[c].Dead || cits[c].m_workBuilding != id || ZBridge.IsZombie(c)) continue;
                         hired++;
                         switch (cits[c].EducationLevel) { case Citizen.Education.Uneducated: e0++; break; case Citizen.Education.OneSchool: e1++; break; case Citizen.Education.TwoSchools: e2++; break; default: e3++; break; }
                         var loc = cits[c].CurrentLocation;
@@ -791,11 +795,39 @@ namespace StaffRequired
             {
                 if ((units[u].m_flags & CitizenUnit.Flags.Work) != 0)
                     foreach (var c in new[] { units[u].m_citizen0, units[u].m_citizen1, units[u].m_citizen2, units[u].m_citizen3, units[u].m_citizen4 })
-                        if (c != 0 && !cits[c].Dead && cits[c].m_workBuilding == id) l.Add(c);
+                        if (c != 0 && !cits[c].Dead && cits[c].m_workBuilding == id && !ZBridge.IsZombie(c)) l.Add(c);
                 u = units[u].m_nextUnit;
             }
             return l;
         }
+    }
+
+    // ---------------- 和丧尸 mod 联动（0.5.2，按名字反射，丧尸 mod 没装就全部返回 false） ----------------
+    public static class ZBridge
+    {
+        static FieldInfo fAlert; static Func<uint, bool> isZombie; static uint nextTry; static bool found;
+        static void Find()
+        {
+            uint f = Singleton<SimulationManager>.exists ? Singleton<SimulationManager>.instance.m_currentFrameIndex : 0u;
+            if (found || f < nextTry) return;
+            nextTry = f + 4096;
+            try
+            {
+                Type t = null;
+                foreach (var a in AppDomain.CurrentDomain.GetAssemblies())   // 热重载会有多份，取最后加载的
+                    if (a.GetName().Name == "ZombieOutbreak") { var x = a.GetType("ZombieOutbreak.Z"); if (x != null) t = x; }
+                if (t == null) return;
+                fAlert = t.GetField("RedAlert", BindingFlags.Static | BindingFlags.Public);
+                var m = t.GetMethod("IsZombie", BindingFlags.Static | BindingFlags.Public, null, new[] { typeof(uint) }, null);
+                if (m != null) isZombie = (Func<uint, bool>)Delegate.CreateDelegate(typeof(Func<uint, bool>), m);
+                found = fAlert != null || isZombie != null;
+                if (found) Debug.Log($"[StaffRequired] 已连上丧尸 mod：红色警报 {(fAlert != null ? "可读" : "没有")}，丧尸判定 {(isZombie != null ? "可用" : "没有")}");
+            }
+            catch (Exception e) { Debug.LogWarning("[StaffRequired] 连接丧尸 mod 失败: " + e.Message); }
+        }
+        public static bool RedAlert { get { Find(); try { return fAlert != null && (bool)fAlert.GetValue(null); } catch { return false; } } }
+        public static bool IsZombie(uint c) { Find(); try { return isZombie != null && isZombie(c); } catch { return false; } }
+        public static void Reset() { found = false; nextTry = 0; fAlert = null; isZombie = null; }
     }
 
     // ---------------- 城市服务排班（0.4.0） ----------------
@@ -1234,15 +1266,16 @@ namespace StaffRequired
                 lastId = id; nextLog = Time.realtimeSinceStartup + 5f;
                 var smx = Singleton<SimulationManager>.instance;
                 string core = $"{Stats.Line(id, r)}｜岗位 {r.Wp0}/{r.Wp1}/{r.Wp2}/{r.Wp3} 在编学历 {r.Ed0}/{r.Ed1}/{r.Ed2}/{r.Ed3}｜{string.Join("；", why.ToArray())}" + (slowList.Count > 0 ? "｜慢通勤：" + string.Join("；", slowList.ToArray()) : "");
-                // 0.4.0：内容没变就不重复写（原来每 5 秒一行一模一样的，刷屏）；最多 60 秒补写一次
-                if (core != lastLogged || Time.realtimeSinceStartup >= lastLoggedAt + 60f)
+                // 0.4.0：内容没变就不重复写（原来每 5 秒一行一模一样的，刷屏）；最多 60 秒补写一次；0.5.2：游戏暂停（帧没动）时不补写
+                uint fnow = smx.m_currentFrameIndex;
+                if (fnow != lastLoggedFrame && (core != lastLogged || Time.realtimeSinceStartup >= lastLoggedAt + 60f))
                 {
-                    lastLogged = core; lastLoggedAt = Time.realtimeSinceStartup;
+                    lastLogged = core; lastLoggedAt = Time.realtimeSinceStartup; lastLoggedFrame = fnow;
                     Debug.Log($"[StaffRequired] 岗位诊断（{(int)smx.m_currentDayTimeHour:00}:{(int)((smx.m_currentDayTimeHour % 1f) * 60):00} {(smx.m_isNightTime ? "夜" : "昼")}）：{core}｜全城失业 {u0}/{u1}/{u2}/{u3}");
                 }
             }
         }
-        string lastLogged = ""; float lastLoggedAt;
+        string lastLogged = ""; float lastLoggedAt; uint lastLoggedFrame;
     }
 
     // ---------------- 居民通勤表 ----------------
