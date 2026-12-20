@@ -65,20 +65,55 @@ namespace StaffRequired
             if (d != null) { d.width = 560f; d.listWidth = 560; }
             return d;
         }
+
+        // 0.5.6 设置页横向分页（用户 2026-12-20：建筑类型清单放第一个横向菜单「生效清单」）。
+        // 失败（拿不到面板）就返回 null，调用方退回原来的单页排版。
+        public static UIHelperBase[] Tabs(UIHelperBase helper, params string[] names)
+        {
+            try
+            {
+                var root = (helper as UIHelper)?.self as UIComponent; if (root == null) return null;
+                float w = Mathf.Max(600f, root.width - 20f);
+                var strip = root.AddUIComponent<UITabstrip>(); strip.size = new Vector2(w, 34f);
+                var cont = root.AddUIComponent<UITabContainer>(); cont.size = new Vector2(w, 1500f);
+                strip.tabPages = cont;
+                var res = new UIHelperBase[names.Length];
+                for (int i = 0; i < names.Length; i++)
+                {
+                    var b = strip.AddTab(names[i]);
+                    b.normalBgSprite = "SubBarButtonBase"; b.hoveredBgSprite = "SubBarButtonBaseHovered"; b.pressedBgSprite = "SubBarButtonBasePressed";
+                    b.focusedBgSprite = "SubBarButtonBaseFocused"; b.disabledBgSprite = "SubBarButtonBaseDisabled";
+                    b.textScale = 0.9f; b.autoSize = false; b.size = new Vector2(Mathf.Min(140f, w / names.Length - 4f), 32f);
+                    var page = cont.components.Count > i ? cont.components[i] as UIPanel : null;
+                    if (page == null) return null;
+                    page.size = new Vector2(w, cont.height);
+                    page.autoLayout = true; page.autoLayoutDirection = LayoutDirection.Vertical; page.autoLayoutPadding = new RectOffset(0, 0, 4, 4);
+                    res[i] = new UIHelper(page);
+                }
+                strip.selectedIndex = 0;
+                return res;
+            }
+            catch (Exception e) { Debug.LogWarning("[StaffRequired] 设置页分页失败，用单页: " + e.Message); return null; }
+        }
     }
 
     public class Mod : IUserMod
     {
-        public string Name => "Staff Required 缺人停工 0.5.5";
+        public string Name => "Staff Required 缺人停工 0.5.6";
         public string Description => "员工到不了岗，楼就开不了工：交通差、没公交，工厂和服务都会受影响。所有有岗位的建筑同一套标准，按类型可选。";
 
         public void OnEnabled() { Settings.Load(); HarmonyHelper.DoOnHarmonyReady(Patcher.PatchAll); }
         public void OnDisabled() { if (HarmonyHelper.IsHarmonyInstalled) Patcher.UnpatchAll(); }
 
+        // 0.5.6：设置页回调一律读写「当前」Settings.I。原来在 OnSettingsUI 开头把 Settings.I 存进局部变量 s，
+        // 设置页在主菜单建好、进游戏后 Settings.I 被换成新对象，回调改的是旧对象、存盘写的是新对象 → 第一次点不生效（用户 2026-12-20）
+        static Settings s => Settings.I;
+
         public void OnSettingsUI(UIHelperBase helper)
         {
-            var s = Settings.I;
-            var g = helper.AddGroup("缺人停工 设置（改完即时生效）");
+            var T = UIx.Tabs(helper, "生效清单", "停工规则", "城市服务排班", "就近工作", "交通", "面板");
+            UIHelperBase H(int i) => T != null ? T[i] : helper;
+            var g = H(1).AddGroup("缺人停工 设置（改完即时生效）");
             UIx.Drop(g, "员工怎么算", new[] { "在编：招到人就算", "到岗·绝对：此刻在楼里才算（推荐）", "到岗·对比全城平均：来不了才扣" },
                 Mathf.Clamp(s.Mode, 0, 2), i => { s.Mode = i; Settings.Save(); });
             UIx.Slider(g, "商业/工业/办公 停工线 %（到岗人数 ÷ 岗位数低于它就停工；原版作息下夜里本来就只有一成左右的人在，默认 5）", 0f, 90f, 1f, s.StopBelowPercent, v => { s.StopBelowPercent = v; Settings.Save(); });
@@ -88,13 +123,13 @@ namespace StaffRequired
             UIx.Check(g, "城市服务人多有加成（到岗超过满效线，像调高预算一样提高产出；和你实际设的预算相乘，按原版曲线最多 125% 产出）", s.Bonus, b => { s.Bonus = b; Settings.Save(); });
             UIx.Slider(g, "人多加成：等效预算上限 %（原版预算滑块最高 150%，对应产出 125%；默认 150）", 100f, 150f, 5f, s.MaxBudget, v => { s.MaxBudget = v; Settings.Save(); });
             UIx.Check(g, "停工时显示「缺工人」图标", s.ShowIcon, b => { s.ShowIcon = b; Settings.Save(); });
-            var sh = helper.AddGroup("城市服务排班（原版没有班次：所有人早上去、下午回，夜里警局消防局几乎没人）");
+            var sh = H(2).AddGroup("城市服务排班（原版没有班次：所有人早上去、下午回，夜里警局消防局几乎没人）");
             UIx.Check(sh, "城市服务员工按班次上班（电力、水、暖、垃圾、医疗、殡葬、消防、警察、教育、邮政、道路、防灾、交通；商业工业办公、产业区、公园不排班）", s.ShiftOn, b => { s.ShiftOn = b; Settings.Save(); });
             UIx.Slider(sh, "班次数（2 = 两班各 12 小时，3 = 三班各 8 小时；员工按编号分班）", 2f, 3f, 1f, s.Shifts, v => { s.Shifts = (int)v; Settings.Save(); });
             UIx.Slider(sh, "第一班开始时间（游戏钟点，默认 6 点：三班为 6–14、14–22、22–6）", 0f, 23f, 1f, s.ShiftStart, v => { s.ShiftStart = v; Settings.Save(); });
             UIx.Slider(sh, "没测到通勤时提前几小时出门（游戏小时；测到了就按他自己上次通勤用时，默认 3）", 0.5f, 8f, 0.5f, s.LeadDefault, v => { s.LeadDefault = v; Settings.Save(); });
             UIx.Slider(sh, "最多提前几小时出门（通勤特别长的人也不超过这个，默认 10）", 2f, 16f, 1f, s.LeadMax, v => { s.LeadMax = v; Settings.Save(); });
-            var car = helper.AddGroup("私家车拥有率（原版只有少数人有车：成年人 20%；每人按市民编号固定，改了立即生效）");
+            var car = H(4).AddGroup("私家车拥有率（原版只有少数人有车：成年人 20%；每人按市民编号固定，改了立即生效）");
             string[] ages = { "儿童", "青少年", "青年", "成年人", "老人" };
             for (int i = 0; i < 5; i++)
             {
@@ -102,28 +137,28 @@ namespace StaffRequired
                 UIx.Slider(car, $"{ages[i]}有私家车的几率 %（原版 {Settings.CarVanilla[i]:0}；注意原版先判自行车，抽中骑车的人不开车）", 0f, 100f, 1f, s.CarPct[i], v => { s.CarPct[k] = v; Settings.Save(); });
             }
             car.AddButton("私家车几率恢复原版", () => { s.CarPct = (float[])Settings.CarVanilla.Clone(); Settings.Save(); Debug.Log("[StaffRequired] 私家车几率已恢复原版，重开设置页可看到新数值"); });
-            var jh = helper.AddGroup("就近工作（原版找工作时距离只算一点点，人有了工作就一辈子不换，常见城东住城西上班）");
+            var jh = H(3).AddGroup("就近工作（原版找工作时距离只算一点点，人有了工作就一辈子不换，常见城东住城西上班）");
             UIx.Slider(jh, "找工作时距离的分量 ×（1 = 原版；默认 10：3 公里外的空岗打分只剩约 1/10，附近有空岗就先配附近的）", 1f, 30f, 1f, s.JobDistWeight, v => { s.JobDistWeight = v; Settings.Save(); });
             UIx.Check(jh, "住得远的员工，家附近有同学历的空岗时辞职改去近处（在家时才换，不会半路走人）", s.JobHopOn, b => { s.JobHopOn = b; Settings.Save(); });
             UIx.Slider(jh, "家到单位直线超过多少公里才考虑换（默认 3）", 1f, 10f, 0.5f, s.JobHopKm, v => { s.JobHopKm = v; Settings.Save(); });
             UIx.Slider(jh, "附近的空岗至少要近多少 % 才换（默认 40：原来 5 公里，新岗位要在 3 公里内）", 10f, 90f, 5f, s.JobHopGain, v => { s.JobHopGain = v; Settings.Save(); });
             UIx.Slider(jh, "同一个人换过之后，几个游戏日内不再换（默认 3）", 1f, 30f, 1f, s.JobHopCooldownDays, v => { s.JobHopCooldownDays = v; Settings.Save(); });
             UIx.Slider(jh, "全城每游戏小时最多换几个人（防止一下走光，楼直接停工；默认 30）", 1f, 200f, 1f, s.JobHopPerHour, v => { s.JobHopPerHour = v; Settings.Save(); });
-            var g2 = helper.AddGroup("「对比全城平均」口径专用（用到岗·绝对时不起作用）");
+            var g2 = H(1).AddGroup("「对比全城平均」口径专用（用到岗·绝对时不起作用）");
             UIx.Slider(g2, "全城平均到岗率低于 % 时暂停扣分（说明是作息或步速等全局问题，不是哪栋楼交通差；默认 15）", 0f, 50f, 1f, s.MinCityAtt, v => { s.MinCityAtt = v; Settings.Save(); });
             UIx.Slider(g2, "到岗容差 %（本楼平滑到岗率不低于全城平均的这个比例就不扣；默认 60，越低越宽松）", 10f, 100f, 5f, s.AttTolerance, v => { s.AttTolerance = v; Settings.Save(); });
             UIx.Slider(g2, "到岗率平滑 %（每次采样占多少权重；越小越稳，避免小楼人数一跳一跳）", 5f, 100f, 5f, s.AttSmooth, v => { s.AttSmooth = v; Settings.Save(); });
             UIx.Check(g2, "只有通勤也比全城平均长才扣（确认是交通问题，不是作息碰巧）", s.RequireLongCommute, b => { s.RequireLongCommute = b; Settings.Save(); });
-            var c = helper.AddGroup("哪些建筑适用（有岗位的都用同一套标准；没有岗位的设施不管）");
+            var c = H(0).AddGroup("哪些建筑适用（有岗位的都用同一套标准；没有岗位的设施不管）");
             for (int i = 0; i < Cats.Names.Length; i++)
             {
                 int k = i;
                 UIx.Check(c, Cats.Names[i], s.CatOn[i], b => { s.CatOn[k] = b; Settings.Save(); });
             }
-            var tg = helper.AddGroup("公共交通");
+            var tg = H(4).AddGroup("公共交通");
             UIx.Check(tg, "线路一辆车都没有时，候车的人不再傻等（放弃坐车，原版会让他改走路或换方式）", s.GiveUpNoBus, b => { s.GiveUpNoBus = b; Settings.Save(); });
             UIx.Slider(tg, "线路没车持续多久才让人放弃（模拟帧，60≈1秒；免得刚发车时误判）", 60f, 3600f, 60f, s.NoBusFrames, v => { s.NoBusFrames = v; Settings.Save(); });
-            var p = helper.AddGroup("员工面板（点开建筑时显示）");
+            var p = H(5).AddGroup("员工面板（点开建筑时显示）");
             UIx.Check(p, "显示员工面板（服务建筑）", s.ShowPanel, b => { s.ShowPanel = b; Settings.Save(); });
             UIx.Check(p, "商业/工业/办公也显示（原版已有员工栏，这里多了到岗和通勤）", s.PanelPrivate, b => { s.PanelPrivate = b; Settings.Save(); });
             UIx.Check(p, "选中建筑时每 5 秒往日志写一行岗位诊断", s.LogSelected, b => { s.LogSelected = b; Settings.Save(); });
@@ -141,7 +176,7 @@ namespace StaffRequired
 
     public class Loading : LoadingExtensionBase
     {
-        public override void OnLevelLoaded(LoadMode mode) { Stats.Reset(); Transit.Reset(); JobHop.Reset(); ZBridge.Reset(); PathFail.Reset(); InspectorPanel.Create(); TablePanel.Create(); }
+        public override void OnLevelLoaded(LoadMode mode) { Stats.Reset(); Transit.Reset(); JobHop.Reset(); ZBridge.Reset(); PathFail.Reset(); CommuteBreak.Reset(); InspectorPanel.Create(); TablePanel.Create(); }
         public override void OnLevelUnloading() { InspectorPanel.Destroy(); TablePanel.Destroy(); Stats.Reset(); }
     }
 
@@ -503,7 +538,7 @@ namespace StaffRequired
     }
 
     // 一次通勤：按方式分段计帧（每次评估这栋楼时采样一次，精度约 256 帧）
-    public class Trip { public uint Start, LastSample; public byte Cur; public uint[] T = new uint[6]; public int Kinds; }
+    public class Trip { public uint Start, LastSample; public byte Cur; public uint[] T = new uint[6]; public int Kinds; public uint LastFlags; public int LastPct = -1; }
     public class Commute { public float Sec; public uint[] T = new uint[6]; public int Kinds; public float Km; public uint Frame; public ushort Work; }
     public static class Modes
     {
@@ -705,6 +740,16 @@ namespace StaffRequired
             if (fs[0] != null) { l0 = (int)fs[0].GetValue(ai); l1 = (int)fs[1].GetValue(ai); l2 = (int)fs[2].GetValue(ai); l3 = (int)fs[3].GetValue(ai); }
         }
 
+        // 0.5.6（用户 2026-12-20「他怎么刚出门就下班了」）：上班半路没到就不去了，记下来、抽样写日志
+        static uint nextBrokenLog;
+        static void Broken(uint c, ushort work, Trip tr, uint frame, string how)
+        {
+            CommuteBreak.Note(work);
+            if (frame < nextBrokenLog) return; nextBrokenLog = frame + 1024;
+            var bm = Singleton<BuildingManager>.instance; var cm = Singleton<CitizenManager>.instance;
+            Debug.Log($"[StaffRequired] 上班中断：{cm.GetCitizenName(c)} 去「{bm.GetBuildingName(work, InstanceID.Empty)}」走了 {Modes.Dur(frame - tr.Start)} 后{how}（最后进度 {(tr.LastPct >= 0 ? tr.LastPct + "%" : "未知")}，最后实体标志 0x{tr.LastFlags:X}，此刻位置 {cm.m_citizens.m_buffer[c].CurrentLocation}；累计 {CommuteBreak.Total}）");
+        }
+
         // 返回产出系数 0..1（1 = 不干预）；顺便更新统计、通勤、图标
         public static float Evaluate(ushort id, ref Building b, BuildingInfo info, int cat, int wp, int aliveHiredFromGame)
         {
@@ -756,10 +801,12 @@ namespace StaffRequired
                                 if (tr == null) { tr = new Trip { Start = frame, LastSample = frame, Cur = mode }; lock (Trips) Trips[c] = tr; }
                                 else { tr.T[tr.Cur] += frame - tr.LastSample; tr.LastSample = frame; tr.Cur = mode; }
                                 tr.Kinds |= kind;
+                                if (ii != 0) tr.LastFlags = (uint)insts[ii].m_flags;
+                                tr.LastPct = WorkState.Progress(c, cits, insts);
                             }
-                            else if (tr != null) lock (Trips) Trips.Remove(c);
+                            else if (tr != null) { Broken(c, id, tr, frame, "改去了别处"); lock (Trips) Trips.Remove(c); }
                         }
-                        else if (tr != null) lock (Trips) Trips.Remove(c);
+                        else if (tr != null) { Broken(c, id, tr, frame, loc == Citizen.Location.Home ? "回了家" : "去了别的楼"); lock (Trips) Trips.Remove(c); }
                     }
                 }
                 u = units[u].m_nextUnit;
@@ -843,6 +890,24 @@ namespace StaffRequired
             }
             return l;
         }
+    }
+
+    public static class CommuteBreak
+    {
+        static readonly Dictionary<ushort, KeyValuePair<int, uint>> map = new Dictionary<ushort, KeyValuePair<int, uint>>();
+        public static int Total;
+        public static void Note(ushort b)
+        {
+            uint f = Singleton<SimulationManager>.instance.m_currentFrameIndex;
+            lock (map) { KeyValuePair<int, uint> e; map.TryGetValue(b, out e); map[b] = new KeyValuePair<int, uint>(e.Key + 1, f); }
+            Total++;
+        }
+        public static int Recent(ushort b)
+        {
+            KeyValuePair<int, uint> e; lock (map) if (!map.TryGetValue(b, out e)) return 0;
+            return Singleton<SimulationManager>.instance.m_currentFrameIndex - e.Value < (uint)(Shift.FramesPerHour * 3f) ? e.Key : 0;
+        }
+        public static void Reset() { lock (map) map.Clear(); Total = 0; }
     }
 
     // ---------------- 上班寻路失败（0.5.3） ----------------
@@ -1128,7 +1193,7 @@ namespace StaffRequired
             lock (recs) foreach (var kv in recs) { n[kv.Value.State]++; list.Add(kv); }
             var s = Settings.I;
             string clock = ""; try { var sm = Singleton<SimulationManager>.instance; float h = sm.m_currentDayTimeHour; clock = $"昼夜时钟 {(int)h:00}:{(int)((h % 1f) * 60):00}（{(sm.m_isNightTime ? "夜里" : "白天")}），"; } catch { }
-            var sb = new StringBuilder($"[StaffRequired] 统计：{clock}涉及 {list.Count} 栋，正常 {n[0]}，降效 {n[1]}，停工 {n[2]}，未启用类型 {n[3]}（口径={(s.Mode == 0 ? "在编" : s.Mode == 1 ? "到岗绝对" : "到岗对比全城")}，全城平均到岗率 {(Core.CityAtt < 0 ? "标定中" : (Core.CityAtt * 100).ToString("0") + "%")}，商业工业办公 {s.StopBelowPercent}%/{s.FullAtPercent}%，城市服务 {s.SvcStop}%/{s.SvcFull}%{(s.Bonus ? "，加成上限 " + s.MaxBudget + "%" : "")}；排班 {(s.ShiftOn ? Shift.Count + " 班，累计 出门上班 " + Shift.Sent + " / 当班留岗 " + Shift.Held + " / 下班回家 " + Shift.Home + " / 不在班挡住 " + Shift.Hidden : "关")}；停工楼放行上班 {Patcher.ActiveLent} 次；上班寻路失败 {PathFail.Total} 次；就近换工作 {(s.JobHopOn ? JobHop.Hops + " 人（距离分量 ×" + s.JobDistWeight.ToString("0") + "）" : "关")}）");
+            var sb = new StringBuilder($"[StaffRequired] 统计：{clock}涉及 {list.Count} 栋，正常 {n[0]}，降效 {n[1]}，停工 {n[2]}，未启用类型 {n[3]}（口径={(s.Mode == 0 ? "在编" : s.Mode == 1 ? "到岗绝对" : "到岗对比全城")}，全城平均到岗率 {(Core.CityAtt < 0 ? "标定中" : (Core.CityAtt * 100).ToString("0") + "%")}，商业工业办公 {s.StopBelowPercent}%/{s.FullAtPercent}%，城市服务 {s.SvcStop}%/{s.SvcFull}%{(s.Bonus ? "，加成上限 " + s.MaxBudget + "%" : "")}；排班 {(s.ShiftOn ? Shift.Count + " 班，累计 出门上班 " + Shift.Sent + " / 当班留岗 " + Shift.Held + " / 下班回家 " + Shift.Home + " / 不在班挡住 " + Shift.Hidden : "关")}；停工楼放行上班 {Patcher.ActiveLent} 次；上班寻路失败 {PathFail.Total} 次；上班半路中断 {CommuteBreak.Total} 次；就近换工作 {(s.JobHopOn ? JobHop.Hops + " 人（距离分量 ×" + s.JobDistWeight.ToString("0") + "）" : "关")}）");
             list.Sort((a, b) => a.Value.Eff.CompareTo(b.Value.Eff));
             int shown = 0;
             foreach (var kv in list) { if (!all && (kv.Value.State == 0 || kv.Value.State == 3)) continue; if (shown++ >= (all ? 200 : 15)) break; sb.Append("\n   ").Append(Line(kv.Key, kv.Value)); }
@@ -1325,6 +1390,8 @@ namespace StaffRequired
                     // 0.5.3：员工出门上班却寻路失败（走不到这栋楼）——最常见是楼只接在没有人行道的路上
                     int pf; uint pfAt; if (PathFail.Get(id, out pf, out pfAt) && r.CommuteN == 0)
                         why.Add($"员工出门上班 {pf} 次找不到路（寻路失败，最近一次 {Modes.Dur(Singleton<SimulationManager>.instance.m_currentFrameIndex - pfAt)} 前）：多半是这栋楼没有人行道连到住宅区，走路的人到不了——给它接一条带人行道的路，或修步行道/公交");
+                    int brk = CommuteBreak.Recent(id);
+                    if (brk > 0 && r.CommuteN == 0) why.Add($"最近 {brk} 人上班走到半路就不来了（回家或去了别处，日志里有「上班中断」明细）");
                     // 0.4.0：路上一个人都没有 = 作息/班次原因，不是交通；有人在路上且通勤长才怪交通
                     if (r.Present == 0 && r.Commuting == 0) why.Add(shiftB ? "此刻没人在岗、也没人在路上：可能刚换班，或本班的人还没出门" : "此刻没人在岗、也没人在路上：是原版作息（下班时间），不是交通问题");
                     else if (r.Commuting > 0 && r.CommuteN > 0 && r.CommuteSec > s.SlowSec) why.Add($"{r.Commuting} 人在路上，平均通勤 {Modes.Dur((uint)(r.CommuteSec * 60))}：交通慢，检查道路、公交");
