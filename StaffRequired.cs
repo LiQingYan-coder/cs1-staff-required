@@ -69,7 +69,7 @@ namespace StaffRequired
 
     public class Mod : IUserMod
     {
-        public string Name => "Staff Required 缺人停工 0.5.3";
+        public string Name => "Staff Required 缺人停工 0.5.4";
         public string Description => "员工到不了岗，楼就开不了工：交通差、没公交，工厂和服务都会受影响。所有有岗位的建筑同一套标准，按类型可选。";
 
         public void OnEnabled() { Settings.Load(); HarmonyHelper.DoOnHarmonyReady(Patcher.PatchAll); }
@@ -1138,7 +1138,7 @@ namespace StaffRequired
             body.autoSize = false; body.wordWrap = true; body.width = 356; body.height = 230;
             legend = AddUIComponent<UILabel>(); legend.isInteractive = false; legend.textScale = 0.65f; legend.relativePosition = new Vector3(12, 272);
             legend.autoSize = false; legend.wordWrap = true; legend.width = 356; legend.height = 54;
-            legend.text = "图例：到岗·绝对：有效人手 = 此刻在楼里的人 ÷ 岗位（城市服务排班时 ÷ 本班岗位）。到满效线 = 等效预算 100%，往下按原版预算曲线降效，低于停工线停工；城市服务人多像加预算，最多产出 125%。Ctrl+Shift+C 打开居民通勤表；「员工通勤」看每个人怎么来、花多久（游戏时间）、哪一班。按住面板空白处可拖动。";
+            legend.text = "图例：到岗·绝对：有效人手 = 此刻在楼里的人 ÷ 岗位（城市服务排班时 ÷ 本班岗位）。到满效线 = 等效预算 100%，往下按原版预算曲线降效，低于停工线停工；城市服务人多像加预算，最多产出 125%。Ctrl+Shift+C 打开居民通勤表；「员工通勤」看每个人怎么来、花多久（游戏时间）、哪一班；列表按状态排，颜色：绿=工作中 蓝=来上班 灰=下班中 白=在家 黄=在外面，【慢】=通勤偏慢。按住面板空白处可拖动。";
             listBtn = AddUIComponent<UIButton>(); listBtn.width = 92; listBtn.height = 22; listBtn.relativePosition = new Vector3(width - 134, 8); listBtn.textScale = 0.7f;
             listBtn.normalBgSprite = "ButtonMenu"; listBtn.hoveredBgSprite = "ButtonMenuHovered"; listBtn.text = "员工通勤";
             listBtn.eventClick += (c, p) => { showList = !showList; next = 0; };
@@ -1176,6 +1176,9 @@ namespace StaffRequired
             sizer.relativePosition = new Vector3(width - 20, height - 20);
         }
         int visibleRows = 12;
+        // 员工列表：状态顺序 = WorkState.Name（工作中/来上班/下班中/在家/在外面/其他）
+        static readonly int[] StateRank = { 0, 1, 2, 3, 4, 5 };
+        static readonly Color[] StateColor = { new Color(0.45f, 1f, 0.45f), new Color(0.55f, 0.8f, 1f), new Color(0.7f, 0.7f, 0.7f), Color.white, new Color(1f, 0.88f, 0.55f), new Color(0.82f, 0.82f, 0.82f) };
 
         void ApplyCollapse()
         {
@@ -1203,11 +1206,15 @@ namespace StaffRequired
             var ws = Core.Workers(bid);
             var items = new List<KeyValuePair<uint, string>>();
             var order = new List<KeyValuePair<float, uint>>();
+            var czs = Singleton<CitizenManager>.instance;
             foreach (var c in ws)
             {
+                // 0.5.4（用户 2026-12-20）：按状态分组，工作中在最上面；组内：来上班按进度高的在前，其余按通勤时间长的在前
+                int stg = WorkState.Of(c, czs.m_citizens.m_buffer, czs.m_instances.m_buffer);
                 Commute cm; Trip tr; bool has; lock (Core.Lasts) has = Core.Lasts.TryGetValue(c, out cm) && cm.Work == bid; lock (Core.Trips) Core.Trips.TryGetValue(c, out tr);
-                float key = has ? cm.Sec : tr != null ? (Singleton<SimulationManager>.instance.m_currentFrameIndex - tr.Start) / 60f : -1f;
-                order.Add(new KeyValuePair<float, uint>(key, c));
+                float inner = stg == 1 ? Mathf.Max(0, WorkState.Progress(c, czs.m_citizens.m_buffer, czs.m_instances.m_buffer)) / 101f
+                    : Mathf.Clamp01((has ? cm.Sec : tr != null ? (Singleton<SimulationManager>.instance.m_currentFrameIndex - tr.Start) / 60f : 0f) / 100000f);
+                order.Add(new KeyValuePair<float, uint>(-(StateRank[stg] * 10f) + inner, c));   // 大的在前
             }
             order.Sort((a, b) => b.Key.CompareTo(a.Key));
             var cmg = Singleton<CitizenManager>.instance;
@@ -1225,7 +1232,9 @@ namespace StaffRequired
                 else if (has) line = $"{nm}　{Modes.Dur((uint)(cm.Sec * 60))} {cm.Km:0.0}km　{Modes.Describe(cm)}　→ {Modes.Advice(cm)}";
                 else line = $"{nm}　还没测到通勤";
                 rows[i].text = line;
-                rows[i].textColor = has && cm.Sec > Settings.I.SlowSec ? new Color(1f, 0.6f, 0.4f) : Color.white;
+                int stc = WorkState.Of(c, cz.m_citizens.m_buffer, cz.m_instances.m_buffer);
+                rows[i].textColor = StateColor[stc];
+                if (has && cm.Sec > Settings.I.SlowSec && stc != 0) rows[i].text += "　【慢】";   // 慢通勤不再靠颜色，改成文字标记
                 rows[i].tooltip = line;
             }
             if (order.Count > visibleRows && visibleRows > 0) rows[visibleRows - 1].text += $"　……共 {order.Count} 人，全部写进日志用设置页按钮";
