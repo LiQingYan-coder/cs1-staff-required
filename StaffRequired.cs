@@ -69,7 +69,7 @@ namespace StaffRequired
 
     public class Mod : IUserMod
     {
-        public string Name => "Staff Required 缺人停工 0.5.0";
+        public string Name => "Staff Required 缺人停工 0.5.1";
         public string Description => "员工到不了岗，楼就开不了工：交通差、没公交，工厂和服务都会受影响。所有有岗位的建筑同一套标准，按类型可选。";
 
         public void OnEnabled() { Settings.Load(); HarmonyHelper.DoOnHarmonyReady(Patcher.PatchAll); }
@@ -569,14 +569,30 @@ namespace StaffRequired
             if (loc == Citizen.Location.Home) return 3;
             return 4;
         }
-        // 「来上班·开车」「下班中·公交车」这种：路上的人带上此刻的交通工具
+        // 「来上班·开车」「下班中·公交车」这种：路上的人带上此刻的交通工具；来上班的再带上进度 %
         public static string Text(uint c, Citizen[] cits, CitizenInstance[] insts)
         {
             int st = Of(c, cits, insts);
             if (st != 1 && st != 2 && st != 5) return Name[st];
             int kind; byte m = Modes.Detect(c, cits, insts, out kind);
             string how = m == Modes.Transit ? Modes.KindNames(kind) : Modes.Name[m];
-            return Name[st] + "·" + how;
+            int pct = st == 1 ? Progress(c, cits, insts) : -1;
+            return Name[st] + "·" + how + (pct >= 0 ? $" {pct}%" : "");
+        }
+        // 0.5.1 通勤进度（用户 2026-12-20：只看累计时间看不出走到哪了）：按直线距离算，1 −（此刻到单位）÷（出发楼到单位）。
+        // 坐车/骑车时人的实体位置不更新，改用所在车辆的位置。绕路时会先低后高，只是参考；-1 = 算不出来。
+        public static int Progress(uint c, Citizen[] cits, CitizenInstance[] insts)
+        {
+            ushort wb = cits[c].m_workBuilding, i = cits[c].m_instance; if (wb == 0 || i == 0) return -1;
+            var bs = Singleton<BuildingManager>.instance.m_buildings.m_buffer;
+            ushort src = insts[i].m_sourceBuilding; if (src == 0 || src == wb) src = cits[c].m_homeBuilding; if (src == 0) return -1;
+            Vector3 pos; ushort v = cits[c].m_vehicle;
+            if (v != 0) pos = Singleton<VehicleManager>.instance.m_vehicles.m_buffer[v].GetLastFramePosition();
+            else pos = insts[i].GetLastFramePosition();
+            Vector3 w = bs[wb].m_position, s = bs[src].m_position;
+            float total = new Vector2(w.x - s.x, w.z - s.z).magnitude; if (total < 1f) return -1;
+            float left = new Vector2(w.x - pos.x, w.z - pos.z).magnitude;
+            return Mathf.Clamp(Mathf.RoundToInt(100f * (1f - left / total)), 0, 100);
         }
     }
 
@@ -1136,7 +1152,7 @@ namespace StaffRequired
                 var cz = Singleton<CitizenManager>.instance; string wst = WorkState.Text(c, cz.m_citizens.m_buffer, cz.m_instances.m_buffer);
                 nm = $"[{wst}] " + nm;
                 if (Settings.I.ShiftOn && Shift.IsShiftBuilding(bid)) nm += $"（{Shift.Name(c)}）";
-                if (tr != null) line = $"{nm}　正在路上 {Modes.Dur(Singleton<SimulationManager>.instance.m_currentFrameIndex - tr.Start)}（{Modes.Name[tr.Cur]}）";
+                if (tr != null) { int pc = WorkState.Progress(c, cz.m_citizens.m_buffer, cz.m_instances.m_buffer); line = $"{nm}　正在路上{(pc >= 0 ? $" 已走 {pc}%" : "")}，用时 {Modes.Dur(Singleton<SimulationManager>.instance.m_currentFrameIndex - tr.Start)}（{Modes.Name[tr.Cur]}）"; }
                 else if (has) line = $"{nm}　{Modes.Dur((uint)(cm.Sec * 60))} {cm.Km:0.0}km　{Modes.Describe(cm)}　→ {Modes.Advice(cm)}";
                 else line = $"{nm}　还没测到通勤";
                 rows[i].text = line;
