@@ -69,7 +69,7 @@ namespace StaffRequired
 
     public class Mod : IUserMod
     {
-        public string Name => "Staff Required 缺人停工 0.5.2";
+        public string Name => "Staff Required 缺人停工 0.5.3";
         public string Description => "员工到不了岗，楼就开不了工：交通差、没公交，工厂和服务都会受影响。所有有岗位的建筑同一套标准，按类型可选。";
 
         public void OnEnabled() { Settings.Load(); HarmonyHelper.DoOnHarmonyReady(Patcher.PatchAll); }
@@ -141,7 +141,7 @@ namespace StaffRequired
 
     public class Loading : LoadingExtensionBase
     {
-        public override void OnLevelLoaded(LoadMode mode) { Stats.Reset(); Transit.Reset(); JobHop.Reset(); ZBridge.Reset(); InspectorPanel.Create(); TablePanel.Create(); }
+        public override void OnLevelLoaded(LoadMode mode) { Stats.Reset(); Transit.Reset(); JobHop.Reset(); ZBridge.Reset(); PathFail.Reset(); InspectorPanel.Create(); TablePanel.Create(); }
         public override void OnLevelUnloading() { InspectorPanel.Destroy(); TablePanel.Destroy(); Stats.Reset(); }
     }
 
@@ -333,6 +333,16 @@ namespace StaffRequired
                 ok++;
             }
             catch (Exception e) { fail++; Debug.LogWarning($"[StaffRequired] 补丁失败 找工作距离: {e.Message}"); }
+            // 0.5.3 上班寻路失败统计
+            try
+            {
+                var pfm = typeof(HumanAI).GetMethod("PathfindFailure", BindingFlags.Instance | BindingFlags.NonPublic | BindingFlags.Public, null, new[] { typeof(ushort), typeof(CitizenInstance).MakeByRefType() }, null);
+                var ipm = typeof(CitizenAI).GetMethod("InvalidPath", BindingFlags.Instance | BindingFlags.NonPublic | BindingFlags.Public, null, new[] { typeof(ushort), typeof(CitizenInstance).MakeByRefType() }, null);
+                if (pfm == null || ipm == null) throw new Exception("找不到 HumanAI.PathfindFailure / CitizenAI.InvalidPath");
+                h.Patch(pfm, HM(nameof(PfPrefix))); h.Patch(ipm, HM(nameof(IpPrefix)));
+                ok += 2;
+            }
+            catch (Exception e) { fail++; Debug.LogWarning($"[StaffRequired] 补丁失败 寻路失败统计: {e.Message}"); }
             // 0.4.1 私家车拥有率：ResidentAI.GetCarProbability 两个重载（(AgeGroup) 和 (ushort, ref CitizenInstance, AgeGroup)，后者调前者；都补，结果一样）
             foreach (var cm in typeof(ResidentAI).GetMethods(DF))
             {
@@ -418,6 +428,9 @@ namespace StaffRequired
             catch (Exception e) { Stats.Error(e); }
             return true;
         }
+        static void PfPrefix(ref CitizenInstance data) { try { PathFail.Note(ref data); } catch { } }
+        static void IpPrefix(ref CitizenInstance citizenData) { try { PathFail.Note(ref citizenData); } catch { } }
+
         static void DistPostfix(TransferManager.TransferReason material, ref float __result)
         {
             if (material >= TransferManager.TransferReason.Worker0 && material <= TransferManager.TransferReason.Worker3 && __result > 0f)
@@ -802,6 +815,30 @@ namespace StaffRequired
         }
     }
 
+    // ---------------- 上班寻路失败（0.5.3） ----------------
+    // HumanAI.PathfindFailure(ushort, ref CitizenInstance)（虚方法，ResidentAI 没重写）和 CitizenAI.InvalidPath（非虚），2026-12-20 反射核过
+    public static class PathFail
+    {
+        struct E { public int N; public uint Last; }
+        static readonly Dictionary<ushort, E> map = new Dictionary<ushort, E>();
+        public static int Total;
+        public static void Note(ref CitizenInstance ci)
+        {
+            uint c = ci.m_citizen; ushort t = ci.m_targetBuilding; if (c == 0 || t == 0) return;
+            if (Singleton<CitizenManager>.instance.m_citizens.m_buffer[c].m_workBuilding != t) return;   // 只记「去上班」
+            uint f = Singleton<SimulationManager>.instance.m_currentFrameIndex;
+            lock (map) { E e; map.TryGetValue(t, out e); e.N++; e.Last = f; map[t] = e; }
+            Total++;
+        }
+        // 最近 3 游戏小时内有失败才算
+        public static bool Get(ushort b, out int n, out uint last)
+        {
+            E e; bool ok; lock (map) ok = map.TryGetValue(b, out e); n = e.N; last = e.Last;
+            return ok && Singleton<SimulationManager>.instance.m_currentFrameIndex - e.Last < (uint)(Shift.FramesPerHour * 3f);
+        }
+        public static void Reset() { lock (map) map.Clear(); Total = 0; }
+    }
+
     // ---------------- 和丧尸 mod 联动（0.5.2，按名字反射，丧尸 mod 没装就全部返回 false） ----------------
     public static class ZBridge
     {
@@ -1061,7 +1098,7 @@ namespace StaffRequired
             lock (recs) foreach (var kv in recs) { n[kv.Value.State]++; list.Add(kv); }
             var s = Settings.I;
             string clock = ""; try { var sm = Singleton<SimulationManager>.instance; float h = sm.m_currentDayTimeHour; clock = $"昼夜时钟 {(int)h:00}:{(int)((h % 1f) * 60):00}（{(sm.m_isNightTime ? "夜里" : "白天")}），"; } catch { }
-            var sb = new StringBuilder($"[StaffRequired] 统计：{clock}涉及 {list.Count} 栋，正常 {n[0]}，降效 {n[1]}，停工 {n[2]}，未启用类型 {n[3]}（口径={(s.Mode == 0 ? "在编" : s.Mode == 1 ? "到岗绝对" : "到岗对比全城")}，全城平均到岗率 {(Core.CityAtt < 0 ? "标定中" : (Core.CityAtt * 100).ToString("0") + "%")}，商业工业办公 {s.StopBelowPercent}%/{s.FullAtPercent}%，城市服务 {s.SvcStop}%/{s.SvcFull}%{(s.Bonus ? "，加成上限 " + s.MaxBudget + "%" : "")}；排班 {(s.ShiftOn ? Shift.Count + " 班，累计 出门上班 " + Shift.Sent + " / 当班留岗 " + Shift.Held + " / 下班回家 " + Shift.Home + " / 不在班挡住 " + Shift.Hidden : "关")}；停工楼放行上班 {Patcher.ActiveLent} 次；就近换工作 {(s.JobHopOn ? JobHop.Hops + " 人（距离分量 ×" + s.JobDistWeight.ToString("0") + "）" : "关")}）");
+            var sb = new StringBuilder($"[StaffRequired] 统计：{clock}涉及 {list.Count} 栋，正常 {n[0]}，降效 {n[1]}，停工 {n[2]}，未启用类型 {n[3]}（口径={(s.Mode == 0 ? "在编" : s.Mode == 1 ? "到岗绝对" : "到岗对比全城")}，全城平均到岗率 {(Core.CityAtt < 0 ? "标定中" : (Core.CityAtt * 100).ToString("0") + "%")}，商业工业办公 {s.StopBelowPercent}%/{s.FullAtPercent}%，城市服务 {s.SvcStop}%/{s.SvcFull}%{(s.Bonus ? "，加成上限 " + s.MaxBudget + "%" : "")}；排班 {(s.ShiftOn ? Shift.Count + " 班，累计 出门上班 " + Shift.Sent + " / 当班留岗 " + Shift.Held + " / 下班回家 " + Shift.Home + " / 不在班挡住 " + Shift.Hidden : "关")}；停工楼放行上班 {Patcher.ActiveLent} 次；上班寻路失败 {PathFail.Total} 次；就近换工作 {(s.JobHopOn ? JobHop.Hops + " 人（距离分量 ×" + s.JobDistWeight.ToString("0") + "）" : "关")}）");
             list.Sort((a, b) => a.Value.Eff.CompareTo(b.Value.Eff));
             int shown = 0;
             foreach (var kv in list) { if (!all && (kv.Value.State == 0 || kv.Value.State == 3)) continue; if (shown++ >= (all ? 200 : 15)) break; sb.Append("\n   ").Append(Line(kv.Key, kv.Value)); }
@@ -1246,6 +1283,9 @@ namespace StaffRequired
                 if (s.Mode == 2 && r.Rel < 1f) why.Add($"对比全城：平滑到岗率是全城平均的 {r.AttS / Mathf.Max(Core.CityAtt, 0.01f) * 100:0}%（容差 {s.AttTolerance:0}%）");
                 if (r.State != 0 && r.Hired > 0)
                 {
+                    // 0.5.3：员工出门上班却寻路失败（走不到这栋楼）——最常见是楼只接在没有人行道的路上
+                    int pf; uint pfAt; if (PathFail.Get(id, out pf, out pfAt) && r.CommuteN == 0)
+                        why.Add($"员工出门上班 {pf} 次找不到路（寻路失败，最近一次 {Modes.Dur(Singleton<SimulationManager>.instance.m_currentFrameIndex - pfAt)} 前）：多半是这栋楼没有人行道连到住宅区，走路的人到不了——给它接一条带人行道的路，或修步行道/公交");
                     // 0.4.0：路上一个人都没有 = 作息/班次原因，不是交通；有人在路上且通勤长才怪交通
                     if (r.Present == 0 && r.Commuting == 0) why.Add(shiftB ? "此刻没人在岗、也没人在路上：可能刚换班，或本班的人还没出门" : "此刻没人在岗、也没人在路上：是原版作息（下班时间），不是交通问题");
                     else if (r.Commuting > 0 && r.CommuteN > 0 && r.CommuteSec > s.SlowSec) why.Add($"{r.Commuting} 人在路上，平均通勤 {Modes.Dur((uint)(r.CommuteSec * 60))}：交通慢，检查道路、公交");
