@@ -104,7 +104,7 @@ namespace StaffRequired
 
     public class Mod : IUserMod
     {
-        public string Name => "Staff Required 缺人停工 0.5.8";
+        public string Name => "Staff Required 缺人停工 0.5.9";
         public string Description => "员工到不了岗，楼就开不了工：交通差、没公交，工厂和服务都会受影响。所有有岗位的建筑同一套标准，按类型可选。";
 
         public void OnEnabled() { Settings.Load(); HarmonyHelper.DoOnHarmonyReady(Patcher.PatchAll); }
@@ -579,9 +579,18 @@ namespace StaffRequired
             privFactor = Mathf.Min(1f, Core.Curve(Core.Evaluate(buildingID, ref buildingData, info, cat, wp, -1)) / 100f);
             privActive = privFactor < 1f;
         }
-        static Exception PrivateFinalizer(Exception __exception)
+        static Exception PrivateFinalizer(Exception __exception, ushort buildingID, ref Building buildingData)
         {
-            privActive = false;
+            bool was = privActive; privActive = false;
+            // 0.5.9（用户 2026-12-20「第一银行 0 人在岗为啥显示正常运营」）：商业/工业/办公的原版逐步模拟在末尾重算 m_problems，
+            // 把 prefix 里加的「缺工人」图标冲掉了，产能其实已经降了但看不出来。原版跑完再补一次图标。
+            try
+            {
+                Rec r;
+                if (was && Settings.I.ShowIcon && Stats.TryGet(buildingID, out r) && r.State == 2)
+                    buildingData.m_problems = Notification.AddProblems(buildingData.m_problems, new Notification.ProblemStruct(Notification.Problem1.NoWorkers));
+            }
+            catch { }
             if (__exception != null) Stats.Error(__exception);
             return __exception;
         }
