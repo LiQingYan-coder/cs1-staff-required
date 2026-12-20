@@ -91,6 +91,11 @@ namespace StaffRequired
                     res[i] = new UIHelper(page);
                 }
                 strip.selectedIndex = 0;
+                // 0.5.8：用户截图六页叠在一起——容器没替我们隐藏非当前页。自己按选中的页切换显示
+                var pages = new List<UIComponent>(); for (int i = 0; i < names.Length; i++) pages.Add(cont.components[i]);
+                PropertyChangedEventHandler<int> show = (c, idx) => { for (int i = 0; i < pages.Count; i++) pages[i].isVisible = i == idx; };
+                strip.eventSelectedIndexChanged += show;
+                show(strip, 0);
                 return res;
             }
             catch (Exception e) { Debug.LogWarning("[StaffRequired] 设置页分页失败，用单页: " + e.Message); return null; }
@@ -99,7 +104,7 @@ namespace StaffRequired
 
     public class Mod : IUserMod
     {
-        public string Name => "Staff Required 缺人停工 0.5.6";
+        public string Name => "Staff Required 缺人停工 0.5.8";
         public string Description => "员工到不了岗，楼就开不了工：交通差、没公交，工厂和服务都会受影响。所有有岗位的建筑同一套标准，按类型可选。";
 
         public void OnEnabled() { Settings.Load(); HarmonyHelper.DoOnHarmonyReady(Patcher.PatchAll); }
@@ -161,6 +166,7 @@ namespace StaffRequired
             var p = H(5).AddGroup("员工面板（点开建筑时显示）");
             UIx.Check(p, "显示员工面板（服务建筑）", s.ShowPanel, b => { s.ShowPanel = b; Settings.Save(); });
             UIx.Check(p, "商业/工业/办公也显示（原版已有员工栏，这里多了到岗和通勤）", s.PanelPrivate, b => { s.PanelPrivate = b; Settings.Save(); });
+            UIx.Check(p, "逐人追踪选中建筑的员工（排班决定、出门结果、寻路失败、状态变化，写到 StaffTrace 文件夹，不进游戏日志）", s.TraceOn, b => { s.TraceOn = b; Settings.Save(); });
             UIx.Check(p, "选中建筑时每 5 秒往日志写一行岗位诊断", s.LogSelected, b => { s.LogSelected = b; Settings.Save(); });
             UIx.Slider(p, "通勤超过多少秒算慢（这里的「秒」= 模拟帧 ÷ 60，1 游戏小时 ≈ 45 秒；默认 60 ≈ 1.3 游戏小时）", 10f, 600f, 5f, s.SlowSec, v => { s.SlowSec = v; Settings.Save(); });
             UIx.Slider(p, "开车每公里超过多少秒才算堵（低于它说明车速正常，时间花在走到车、停车上；默认 150）", 30f, 600f, 10f, s.CarJamSecPerKm, v => { s.CarJamSecPerKm = v; Settings.Save(); });
@@ -176,8 +182,8 @@ namespace StaffRequired
 
     public class Loading : LoadingExtensionBase
     {
-        public override void OnLevelLoaded(LoadMode mode) { Stats.Reset(); Transit.Reset(); JobHop.Reset(); ZBridge.Reset(); PathFail.Reset(); CommuteBreak.Reset(); InspectorPanel.Create(); TablePanel.Create(); }
-        public override void OnLevelUnloading() { InspectorPanel.Destroy(); TablePanel.Destroy(); Stats.Reset(); }
+        public override void OnLevelLoaded(LoadMode mode) { Stats.Reset(); Transit.Reset(); JobHop.Reset(); ZBridge.Reset(); PathFail.Reset(); CommuteBreak.Reset(); InspectorPanel.Create(); Experiment.Start(); TablePanel.Create(); }
+        public override void OnLevelUnloading() { CitTrace.Close(); Experiment.On = false; InspectorPanel.Destroy(); TablePanel.Destroy(); Stats.Reset(); }
     }
 
     public class Settings
@@ -199,6 +205,7 @@ namespace StaffRequired
         // 0.5.0 就近工作（用户 2026-12-20 09:53 定：做「距离分量」和「就近跳槽」，不做硬半径）
         public float JobDistWeight = 10f, JobHopKm = 3f, JobHopGain = 40f, JobHopCooldownDays = 3f, JobHopPerHour = 30f;
         public bool JobHopOn = true;
+        public bool TraceOn = true;   // 0.5.7 逐人追踪
         public int SettingsVersion = 0;
 
         static bool[] AllOn() { var a = new bool[Cats.Names.Length]; for (int i = 0; i < a.Length; i++) a[i] = true; return a; }
@@ -355,7 +362,7 @@ namespace StaffRequired
             {
                 var sm = typeof(HumanAI).GetMethod("StartMoving", BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic, null, new[] { typeof(uint), typeof(Citizen).MakeByRefType(), typeof(ushort), typeof(ushort) }, null);
                 if (sm == null) throw new Exception("找不到 HumanAI.StartMoving(uint, ref Citizen, ushort, ushort)");
-                h.Patch(sm, HM(nameof(MovePrefix)), null, null, HM(nameof(MoveFinalizer)));
+                h.Patch(sm, HM(nameof(MovePrefix)), HM(nameof(MovePostfix)), null, HM(nameof(MoveFinalizer)));
                 ok++;
             }
             catch (Exception e) { fail++; Debug.LogWarning($"[StaffRequired] 补丁失败 停工楼上班: {e.Message}"); }
@@ -378,6 +385,17 @@ namespace StaffRequired
                 ok += 2;
             }
             catch (Exception e) { fail++; Debug.LogWarning($"[StaffRequired] 补丁失败 寻路失败统计: {e.Message}"); }
+            // 0.5.8 停工楼不清人：PlayerBuildingAI.SimulationStep 对没有 Active 的楼调 CommonBuildingAI.EmptyBuilding(id, ref data, Created, false)
+            // 把所有人（包括正在来上班的）送走（2026-12-20 反汇编核过 IL_0150–IL_0178；实验日志：刘大妈出门 184 帧后被改道回家）
+            try
+            {
+                var em = typeof(CommonBuildingAI).GetMethod("EmptyBuilding", BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic, null, new[] { typeof(ushort), typeof(Building).MakeByRefType(), typeof(CitizenUnit.Flags), typeof(bool) }, null);
+                if (em == null) throw new Exception("找不到 CommonBuildingAI.EmptyBuilding");
+                emptyMi = em;
+                h.Patch(em, HM(nameof(EmptyPrefix)));
+                ok++;
+            }
+            catch (Exception e) { fail++; Debug.LogWarning($"[StaffRequired] 补丁失败 停工楼不清人: {e.Message}"); }
             // 0.4.1 私家车拥有率：ResidentAI.GetCarProbability 两个重载（(AgeGroup) 和 (ushort, ref CitizenInstance, AgeGroup)，后者调前者；都补，结果一样）
             foreach (var cm in typeof(ResidentAI).GetMethods(DF))
             {
@@ -443,20 +461,25 @@ namespace StaffRequired
                 bool inShift, goNow;
                 if (alert) { inShift = goNow = true; if (ZBridge.IsZombie(citizenID)) return true; }
                 else Shift.When(citizenID, wb, out inShift, out goNow);
+                bool tw = CitTrace.Watched(wb);
+                string why = tw ? $"（{(alert ? "红色警报" : Shift.Name(citizenID))}，此刻 {Singleton<SimulationManager>.instance.m_currentDayTimeHour:0.0} 点，在班={inShift} 该出门={goNow} 提前量 {Shift.Lead(citizenID, wb):0.0}h，空闲={free}）" : null;
                 switch (data.CurrentLocation)
                 {
                     case Citizen.Location.Home:
-                        if (goNow && free) { if (__instance.StartMoving(citizenID, ref data, data.m_homeBuilding, wb)) Shift.Sent++; return false; }
-                        if (!goNow) { __state = wb; data.m_workBuilding = 0; Shift.Hidden++; }
+                        if (goNow && free) { bool okm = __instance.StartMoving(citizenID, ref data, data.m_homeBuilding, wb); if (okm) Shift.Sent++; if (tw) CitTrace.Ev(citizenID, wb, "排班：在家→出门上班 " + (okm ? "成功" : "失败") + why); return false; }
+                        if (!goNow) { __state = wb; data.m_workBuilding = 0; Shift.Hidden++; if (tw) CitTrace.Ev(citizenID, wb, "排班：在家·不在班，交给原版（购物娱乐）" + why); }
+                        else if (tw) CitTrace.Ev(citizenID, wb, "排班：在家·该出门但身上有实体/车，交给原版" + why);
                         return true;
                     case Citizen.Location.Visit:
-                        if (goNow && free && data.m_visitBuilding != 0) { if (__instance.StartMoving(citizenID, ref data, data.m_visitBuilding, wb)) Shift.Sent++; return false; }
-                        if (!goNow) { __state = wb; data.m_workBuilding = 0; Shift.Hidden++; }
+                        if (goNow && free && data.m_visitBuilding != 0) { bool okm = __instance.StartMoving(citizenID, ref data, data.m_visitBuilding, wb); if (okm) Shift.Sent++; if (tw) CitTrace.Ev(citizenID, wb, $"排班：在外面（{CitTrace.BName(data.m_visitBuilding)}）→出门上班 " + (okm ? "成功" : "失败") + why); return false; }
+                        if (!goNow) { __state = wb; data.m_workBuilding = 0; Shift.Hidden++; if (tw) CitTrace.Ev(citizenID, wb, "排班：在外面·不在班，交给原版" + why); }
                         return true;
                     case Citizen.Location.Work:
                         if (!free) return true;
-                        if (inShift) { Shift.Held++; return false; }   // 当班：留在岗位
-                        if (__instance.StartMoving(citizenID, ref data, wb, data.m_homeBuilding)) Shift.Home++;
+                        // 0.5.7：提前到的人（班还没开始、但在提前出门的时段里）留下等开班。原来只看 inShift，
+                        // 提前到的人到岗就被送回家，到家又在「该出门」时段里再出门——来回跑，永远到不了班上（刘大妈「刚出门就下班」）
+                        if (inShift || goNow) { Shift.Held++; if (tw && !inShift) CitTrace.Ev(citizenID, wb, "排班：提前到岗，留下等开班" + why); return false; }
+                        { bool okm = __instance.StartMoving(citizenID, ref data, wb, data.m_homeBuilding); if (okm) Shift.Home++; if (tw) CitTrace.Ev(citizenID, wb, "排班：下班回家 " + (okm ? "成功" : "失败") + why); }
                         return false;
                 }
             }
@@ -494,6 +517,45 @@ namespace StaffRequired
             if (__state) Singleton<BuildingManager>.instance.m_buildings.m_buffer[targetBuilding].m_flags &= ~Building.Flags.Active;
             if (__exception != null) Stats.Error(__exception);
             return __exception;
+        }
+
+        static void MovePostfix(uint citizenID, ref Citizen data, ushort sourceBuilding, ushort targetBuilding, bool __result, bool __state)
+        {
+            try
+            {
+                if (targetBuilding != 0 && CitTrace.Watched(targetBuilding))
+                    CitTrace.Ev(citizenID, targetBuilding, $"StartMoving 从 {sourceBuilding} 去 {targetBuilding}：{(__result ? "成功出门" : "失败（原版拒绝）")}{(__state ? "，借了 Active" : "")}，此刻实体 {data.m_instance} 车 {data.m_vehicle}");
+                else if (sourceBuilding != 0 && data.m_workBuilding != 0 && CitTrace.Watched(data.m_workBuilding))
+                    CitTrace.Ev(citizenID, data.m_workBuilding, $"StartMoving 从 {sourceBuilding} 去别处 {targetBuilding}（{CitTrace.BName(targetBuilding)}）：{(__result ? "成功" : "失败")}");
+            }
+            catch { }
+        }
+
+        static MethodInfo emptyMi; [ThreadStatic] static bool inEmpty; public static int KeptStaff;
+        // 只拦「因为本 mod 停工而失去 Active」的那一次清场：楼建好了、玩家没关、没倒没废没疏散、统计里是本 mod 判的停工。
+        // 访客、学生、住客照原版送走，员工（Work 单元）留下。
+        static bool EmptyPrefix(CommonBuildingAI __instance, ushort buildingID, ref Building data, CitizenUnit.Flags flags, bool onlyMoving)
+        {
+            if (inEmpty || onlyMoving || flags != CitizenUnit.Flags.Created) return true;
+            try
+            {
+                const Building.Flags bad = Building.Flags.Active | Building.Flags.Deleted | Building.Flags.Abandoned | Building.Flags.Collapsed | Building.Flags.Evacuating | Building.Flags.Flooded;
+                if ((data.m_flags & (bad | Building.Flags.Completed)) != Building.Flags.Completed || data.m_productionRate == 0) return true;
+                Rec r; if (!Stats.TryGet(buildingID, out r) || r.State != 2) return true;
+                inEmpty = true;
+                try
+                {
+                    var args = new object[] { buildingID, data, CitizenUnit.Flags.Visit, false };
+                    emptyMi.Invoke(__instance, args); data = (Building)args[1];
+                    args = new object[] { buildingID, data, CitizenUnit.Flags.Student, false };
+                    emptyMi.Invoke(__instance, args); data = (Building)args[1];
+                }
+                finally { inEmpty = false; }
+                KeptStaff++;
+                if (CitTrace.Watched(buildingID)) CitTrace.Write($"[{Singleton<SimulationManager>.instance.m_currentDayTimeHour:0.0}点] {CitTrace.BName(buildingID)}｜停工楼原版要清场：员工留下（访客/学生照常送走）");
+                return false;
+            }
+            catch (Exception e) { Stats.Error(e); return true; }
         }
 
         static Exception LocFinalizer(Exception __exception, ref Citizen data, ushort __state)
@@ -910,6 +972,137 @@ namespace StaffRequired
         public static void Reset() { lock (map) map.Clear(); Total = 0; }
     }
 
+    // ---------------- 逐人追踪（0.5.7，用户 2026-12-20「多写一些日志，别折腾我」） ----------------
+    // 被追踪的楼：面板当前选中的楼 + 实验文件里点名的楼。这些楼的每个员工：排班决定、StartMoving 结果、寻路失败、
+    // 以及每 64 帧一次的状态快照（变了才写）。写到 %LOCALAPPDATA%\Colossal Order\Cities_Skylines\StaffTrace\trace_*.log，不进 output_log。
+    public static class CitTrace
+    {
+        public static volatile ushort Selected;
+        public static readonly HashSet<ushort> Extra = new HashSet<ushort>();
+        static readonly Dictionary<uint, string> last = new Dictionary<uint, string>();
+        static StreamWriter w; static string path; static int lines; static readonly object L = new object();
+        public static string FilePath => path;
+
+        public static bool Watched(ushort b)
+        {
+            if (b == 0 || !Settings.I.TraceOn) return false;
+            if (b == Selected) return true;
+            lock (Extra) return Extra.Count > 0 && Extra.Contains(b);
+        }
+        public static string BName(ushort b)
+        {
+            if (b == 0) return "无";
+            try { return Singleton<BuildingManager>.instance.GetBuildingName(b, InstanceID.Empty) ?? ("楼" + b); } catch { return "楼" + b; }
+        }
+        static string Clock()
+        {
+            var sm = Singleton<SimulationManager>.instance;
+            float h = sm.m_currentDayTimeHour; return $"{(int)h:00}:{(int)((h % 1f) * 60):00} 帧{sm.m_currentFrameIndex}";
+        }
+        public static void Write(string s)
+        {
+            lock (L)
+            {
+                try
+                {
+                    if (w == null)
+                    {
+                        var dir = Path.Combine(DataLocation.localApplicationData, "StaffTrace"); Directory.CreateDirectory(dir);
+                        path = Path.Combine(dir, "trace_" + DateTime.Now.ToString("yyyyMMdd_HHmmss") + ".log");
+                        w = new StreamWriter(path, true, new System.Text.UTF8Encoding(true)) { AutoFlush = true };
+                        Debug.Log("[StaffRequired] 逐人追踪日志：" + path);
+                    }
+                    if (lines++ > 300000) return;
+                    w.WriteLine(s);
+                }
+                catch { }
+            }
+        }
+        public static void Ev(uint c, ushort b, string what)
+        {
+            string nm = "市民"; try { nm = Singleton<CitizenManager>.instance.GetCitizenName(c) ?? nm; } catch { }
+            Write($"[{Clock()}] {BName(b)}｜{nm}#{c}｜{what}");
+        }
+        public static void Close() { lock (L) { try { w?.Close(); } catch { } w = null; lines = 0; } lock (last) last.Clear(); }
+
+        // 状态快照：变了才写
+        public static void Tick()
+        {
+            var sm = Singleton<SimulationManager>.instance; if ((sm.m_currentFrameIndex & 63) != 0 || !Settings.I.TraceOn) return;
+            var list = new List<ushort>(); if (Selected != 0) list.Add(Selected); lock (Extra) foreach (var b in Extra) if (!list.Contains(b)) list.Add(b);
+            if (list.Count == 0) return;
+            var cm = Singleton<CitizenManager>.instance; var cits = cm.m_citizens.m_buffer; var insts = cm.m_instances.m_buffer;
+            foreach (var b in list)
+                foreach (var c in Core.Workers(b))
+                {
+                    ushort i = cits[c].m_instance; var loc = cits[c].CurrentLocation;
+                    string inst = i == 0 ? "无实体" : $"实体{i} 标志0x{(uint)insts[i].m_flags:X} 从{insts[i].m_sourceBuilding} 到{insts[i].m_targetBuilding}（{BName(insts[i].m_targetBuilding)}）";
+                    string st = $"{WorkState.Text(c, cits, insts)}｜位置={loc} 所在={BName(cits[c].GetBuildingByLocation())}｜{inst}｜车{cits[c].m_vehicle}｜家{cits[c].m_homeBuilding} 外出{cits[c].m_visitBuilding}｜标志0x{(uint)cits[c].m_flags:X}";
+                    string prev; bool changed; lock (last) { changed = !last.TryGetValue(c, out prev) || prev != st; if (changed) last[c] = st; }
+                    if (changed) Ev(c, b, "状态 " + st);
+                }
+        }
+    }
+
+    // ---------------- 自动实验（0.5.7）：%LOCALAPPDATA%\Colossal Order\Cities_Skylines\KiroExperiment.txt ----------------
+    // 由 scripts\run_experiment.py 写入：读档后自动取消暂停、设速度、追踪点名的楼，跑满 N 分钟（真实时间）后写总结并退出游戏。
+    // 读完就把文件改名成 .done，平时正常开游戏不会触发。
+    public static class Experiment
+    {
+        public static bool On; static float endAt, nextPulse; static int speed = 3; static bool quit = true; static string[] names = new string[0];
+        public static readonly Dictionary<string, string> Kv = new Dictionary<string, string>();
+        static string FileP => Path.Combine(DataLocation.localApplicationData, "KiroExperiment.txt");
+        public static void Start()
+        {
+            On = false; Kv.Clear();
+            try
+            {
+                if (!File.Exists(FileP)) return;
+                foreach (var ln in File.ReadAllLines(FileP)) { int k = ln.IndexOf('='); if (k > 0) Kv[ln.Substring(0, k).Trim()] = ln.Substring(k + 1).Trim(); }
+                File.Copy(FileP, FileP + ".done", true); File.Delete(FileP);
+                float min = 8f; string v;
+                if (Kv.TryGetValue("minutes", out v)) float.TryParse(v, out min);
+                if (Kv.TryGetValue("speed", out v)) int.TryParse(v, out speed);
+                if (Kv.TryGetValue("quit", out v)) quit = v != "0";
+                names = Kv.TryGetValue("buildings", out v) ? v.Split(new[] { ',', '，' }, StringSplitOptions.RemoveEmptyEntries) : new string[0];
+                On = true; endAt = Time.realtimeSinceStartup + min * 60f; nextPulse = 0f;
+                Debug.Log($"[Experiment] 开始：{min} 分钟，速度 {speed}，追踪 {string.Join("、", names)}，结束后{(quit ? "退出游戏" : "不退出")}");
+                Singleton<SimulationManager>.instance.AddAction(() => MatchBuildings());
+            }
+            catch (Exception e) { Debug.LogWarning("[Experiment] 读实验文件失败: " + e.Message); }
+        }
+        static void MatchBuildings()
+        {
+            var bm = Singleton<BuildingManager>.instance; var bs = bm.m_buildings.m_buffer; int n = 0;
+            for (ushort b = 1; b < bs.Length; b++)
+            {
+                if ((bs[b].m_flags & Building.Flags.Created) == 0 || bs[b].m_parentBuilding != 0) continue;
+                string nm = null; try { nm = bm.GetBuildingName(b, InstanceID.Empty); } catch { }
+                if (string.IsNullOrEmpty(nm)) continue;
+                foreach (var k in names) if (nm.Contains(k.Trim())) { lock (CitTrace.Extra) CitTrace.Extra.Add(b); n++; CitTrace.Write($"[实验] 追踪 {nm} #{b}"); break; }
+            }
+            Debug.Log($"[Experiment] 追踪的楼 {n} 栋");
+        }
+        public static void Update()
+        {
+            if (!On) return;
+            float t = Time.realtimeSinceStartup;
+            if (t >= nextPulse)
+            {
+                nextPulse = t + 30f;
+                var sm = Singleton<SimulationManager>.instance; sm.SimulationPaused = false; sm.SelectedSimulationSpeed = Mathf.Clamp(speed, 1, 3);
+                Debug.Log("[Experiment] 心跳：" + Stats.Summary(false));
+            }
+            if (t >= endAt)
+            {
+                On = false;
+                Debug.Log("[Experiment] 结束：" + Stats.Summary(true));
+                CitTrace.Write("[实验] 结束");
+                if (quit) { CitTrace.Close(); Application.Quit(); }
+            }
+        }
+    }
+
     // ---------------- 上班寻路失败（0.5.3） ----------------
     // HumanAI.PathfindFailure(ushort, ref CitizenInstance)（虚方法，ResidentAI 没重写）和 CitizenAI.InvalidPath（非虚），2026-12-20 反射核过
     public static class PathFail
@@ -924,6 +1117,7 @@ namespace StaffRequired
             uint f = Singleton<SimulationManager>.instance.m_currentFrameIndex;
             lock (map) { E e; map.TryGetValue(t, out e); e.N++; e.Last = f; map[t] = e; }
             Total++;
+            if (CitTrace.Watched(t)) CitTrace.Ev(c, t, $"寻路失败（去上班找不到路），实体标志 0x{(uint)ci.m_flags:X}，出发楼 {ci.m_sourceBuilding}（{CitTrace.BName(ci.m_sourceBuilding)}）");
         }
         // 最近 3 游戏小时内有失败才算
         public static bool Get(ushort b, out int n, out uint last)
@@ -1013,11 +1207,13 @@ namespace StaffRequired
         {
             bool mod = (Input.GetKey(KeyCode.LeftControl) || Input.GetKey(KeyCode.RightControl)) && (Input.GetKey(KeyCode.LeftShift) || Input.GetKey(KeyCode.RightShift));
             if (mod && Input.GetKeyDown(KeyCode.C)) TablePanel.Toggle();
+            try { Experiment.Update(); } catch (Exception e) { Debug.LogWarning("[Experiment] " + e.Message); }
         }
         public override void OnAfterSimulationFrame()
         {
             try { Transit.Tick(); } catch (Exception e) { Stats.Error(e); }
             try { JobHop.Tick(); } catch (Exception e) { Stats.Error(e); }
+            try { CitTrace.Tick(); } catch (Exception e) { Stats.Error(e); }
         }
     }
 
@@ -1193,7 +1389,7 @@ namespace StaffRequired
             lock (recs) foreach (var kv in recs) { n[kv.Value.State]++; list.Add(kv); }
             var s = Settings.I;
             string clock = ""; try { var sm = Singleton<SimulationManager>.instance; float h = sm.m_currentDayTimeHour; clock = $"昼夜时钟 {(int)h:00}:{(int)((h % 1f) * 60):00}（{(sm.m_isNightTime ? "夜里" : "白天")}），"; } catch { }
-            var sb = new StringBuilder($"[StaffRequired] 统计：{clock}涉及 {list.Count} 栋，正常 {n[0]}，降效 {n[1]}，停工 {n[2]}，未启用类型 {n[3]}（口径={(s.Mode == 0 ? "在编" : s.Mode == 1 ? "到岗绝对" : "到岗对比全城")}，全城平均到岗率 {(Core.CityAtt < 0 ? "标定中" : (Core.CityAtt * 100).ToString("0") + "%")}，商业工业办公 {s.StopBelowPercent}%/{s.FullAtPercent}%，城市服务 {s.SvcStop}%/{s.SvcFull}%{(s.Bonus ? "，加成上限 " + s.MaxBudget + "%" : "")}；排班 {(s.ShiftOn ? Shift.Count + " 班，累计 出门上班 " + Shift.Sent + " / 当班留岗 " + Shift.Held + " / 下班回家 " + Shift.Home + " / 不在班挡住 " + Shift.Hidden : "关")}；停工楼放行上班 {Patcher.ActiveLent} 次；上班寻路失败 {PathFail.Total} 次；上班半路中断 {CommuteBreak.Total} 次；就近换工作 {(s.JobHopOn ? JobHop.Hops + " 人（距离分量 ×" + s.JobDistWeight.ToString("0") + "）" : "关")}）");
+            var sb = new StringBuilder($"[StaffRequired] 统计：{clock}涉及 {list.Count} 栋，正常 {n[0]}，降效 {n[1]}，停工 {n[2]}，未启用类型 {n[3]}（口径={(s.Mode == 0 ? "在编" : s.Mode == 1 ? "到岗绝对" : "到岗对比全城")}，全城平均到岗率 {(Core.CityAtt < 0 ? "标定中" : (Core.CityAtt * 100).ToString("0") + "%")}，商业工业办公 {s.StopBelowPercent}%/{s.FullAtPercent}%，城市服务 {s.SvcStop}%/{s.SvcFull}%{(s.Bonus ? "，加成上限 " + s.MaxBudget + "%" : "")}；排班 {(s.ShiftOn ? Shift.Count + " 班，累计 出门上班 " + Shift.Sent + " / 当班留岗 " + Shift.Held + " / 下班回家 " + Shift.Home + " / 不在班挡住 " + Shift.Hidden : "关")}；停工楼放行上班 {Patcher.ActiveLent} 次；停工楼留住员工 {Patcher.KeptStaff} 次；上班寻路失败 {PathFail.Total} 次；上班半路中断 {CommuteBreak.Total} 次；就近换工作 {(s.JobHopOn ? JobHop.Hops + " 人（距离分量 ×" + s.JobDistWeight.ToString("0") + "）" : "关")}）");
             list.Sort((a, b) => a.Value.Eff.CompareTo(b.Value.Eff));
             int shown = 0;
             foreach (var kv in list) { if (!all && (kv.Value.State == 0 || kv.Value.State == 3)) continue; if (shown++ >= (all ? 200 : 15)) break; sb.Append("\n   ").Append(Line(kv.Key, kv.Value)); }
@@ -1346,6 +1542,7 @@ namespace StaffRequired
             var s = Settings.I;
             ushort id = 0;
             try { id = WorldInfoPanel.GetCurrentInstanceID().Building; } catch { }
+            CitTrace.Selected = id;
             Rec r; bool has = id != 0 && Stats.TryGet(id, out r) && r.Wp > 0;
             if (!has || !s.ShowPanel || (Cats.IsPrivate(Stats.TryGet(id, out r) ? r.Cat : 0) && !s.PanelPrivate)) { if (isVisible) isVisible = false; return; }
             Stats.TryGet(id, out r);
