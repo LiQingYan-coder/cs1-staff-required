@@ -69,7 +69,7 @@ namespace StaffRequired
 
     public class Mod : IUserMod
     {
-        public string Name => "Staff Required 缺人停工 0.4.1";
+        public string Name => "Staff Required 缺人停工 0.4.2";
         public string Description => "员工到不了岗，楼就开不了工：交通差、没公交，工厂和服务都会受影响。所有有岗位的建筑同一套标准，按类型可选。";
 
         public void OnEnabled() { Settings.Load(); HarmonyHelper.DoOnHarmonyReady(Patcher.PatchAll); }
@@ -297,6 +297,16 @@ namespace StaffRequired
                 ok++;
             }
             catch (Exception e) { fail++; Debug.LogWarning($"[StaffRequired] 补丁失败 排班: {e.Message}"); }
+            // 0.4.2 停工的楼也要能来上班：HumanAI.StartMoving(uint, ref Citizen, ushort source, ushort target) 开头要求目标楼带 Active 标志
+            // （2026-12-20 反汇编核过：IL_0032 and 131072 = Building.Flags.Active，不带就 return false）。停工 → Active 被清 → 谁都出不了门 → 永远停工。
+            try
+            {
+                var sm = typeof(HumanAI).GetMethod("StartMoving", BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic, null, new[] { typeof(uint), typeof(Citizen).MakeByRefType(), typeof(ushort), typeof(ushort) }, null);
+                if (sm == null) throw new Exception("找不到 HumanAI.StartMoving(uint, ref Citizen, ushort, ushort)");
+                h.Patch(sm, HM(nameof(MovePrefix)), null, null, HM(nameof(MoveFinalizer)));
+                ok++;
+            }
+            catch (Exception e) { fail++; Debug.LogWarning($"[StaffRequired] 补丁失败 停工楼上班: {e.Message}"); }
             // 0.4.1 私家车拥有率：ResidentAI.GetCarProbability 两个重载（(AgeGroup) 和 (ushort, ref CitizenInstance, AgeGroup)，后者调前者；都补，结果一样）
             foreach (var cm in typeof(ResidentAI).GetMethods(DF))
             {
@@ -378,6 +388,30 @@ namespace StaffRequired
             catch (Exception e) { Stats.Error(e); }
             return true;
         }
+        // ---- 停工楼上班（0.4.2）----
+        // 只放行「去自己的工作单位」：楼已建成、没被拆/废弃/倒塌、玩家没关（m_productionRate>0），只是因为停工丢了 Active。调用期间临时补上 Active，结束复原。
+        public static int ActiveLent;
+        static void MovePrefix(ref Citizen data, ushort targetBuilding, out bool __state)
+        {
+            __state = false;
+            try
+            {
+                if (targetBuilding == 0 || targetBuilding != data.m_workBuilding) return;
+                var bs = Singleton<BuildingManager>.instance.m_buildings.m_buffer;
+                const Building.Flags need = Building.Flags.Created | Building.Flags.Completed;
+                const Building.Flags mask = need | Building.Flags.Deleted | Building.Flags.Abandoned | Building.Flags.Collapsed | Building.Flags.Active;
+                if ((bs[targetBuilding].m_flags & mask) != need || bs[targetBuilding].m_productionRate == 0) return;
+                bs[targetBuilding].m_flags |= Building.Flags.Active; __state = true; ActiveLent++;
+            }
+            catch (Exception e) { Stats.Error(e); }
+        }
+        static Exception MoveFinalizer(Exception __exception, ushort targetBuilding, bool __state)
+        {
+            if (__state) Singleton<BuildingManager>.instance.m_buildings.m_buffer[targetBuilding].m_flags &= ~Building.Flags.Active;
+            if (__exception != null) Stats.Error(__exception);
+            return __exception;
+        }
+
         static Exception LocFinalizer(Exception __exception, ref Citizen data, ushort __state)
         {
             if (__state != 0 && data.m_workBuilding == 0) data.m_workBuilding = __state;
@@ -857,7 +891,7 @@ namespace StaffRequired
             lock (recs) foreach (var kv in recs) { n[kv.Value.State]++; list.Add(kv); }
             var s = Settings.I;
             string clock = ""; try { var sm = Singleton<SimulationManager>.instance; float h = sm.m_currentDayTimeHour; clock = $"昼夜时钟 {(int)h:00}:{(int)((h % 1f) * 60):00}（{(sm.m_isNightTime ? "夜里" : "白天")}），"; } catch { }
-            var sb = new StringBuilder($"[StaffRequired] 统计：{clock}涉及 {list.Count} 栋，正常 {n[0]}，降效 {n[1]}，停工 {n[2]}，未启用类型 {n[3]}（口径={(s.Mode == 0 ? "在编" : s.Mode == 1 ? "到岗绝对" : "到岗对比全城")}，全城平均到岗率 {(Core.CityAtt < 0 ? "标定中" : (Core.CityAtt * 100).ToString("0") + "%")}，商业工业办公 {s.StopBelowPercent}%/{s.FullAtPercent}%，城市服务 {s.SvcStop}%/{s.SvcFull}%{(s.Bonus ? "，加成上限 " + s.MaxBudget + "%" : "")}；排班 {(s.ShiftOn ? Shift.Count + " 班，累计 出门上班 " + Shift.Sent + " / 当班留岗 " + Shift.Held + " / 下班回家 " + Shift.Home + " / 不在班挡住 " + Shift.Hidden : "关")}）");
+            var sb = new StringBuilder($"[StaffRequired] 统计：{clock}涉及 {list.Count} 栋，正常 {n[0]}，降效 {n[1]}，停工 {n[2]}，未启用类型 {n[3]}（口径={(s.Mode == 0 ? "在编" : s.Mode == 1 ? "到岗绝对" : "到岗对比全城")}，全城平均到岗率 {(Core.CityAtt < 0 ? "标定中" : (Core.CityAtt * 100).ToString("0") + "%")}，商业工业办公 {s.StopBelowPercent}%/{s.FullAtPercent}%，城市服务 {s.SvcStop}%/{s.SvcFull}%{(s.Bonus ? "，加成上限 " + s.MaxBudget + "%" : "")}；排班 {(s.ShiftOn ? Shift.Count + " 班，累计 出门上班 " + Shift.Sent + " / 当班留岗 " + Shift.Held + " / 下班回家 " + Shift.Home + " / 不在班挡住 " + Shift.Hidden : "关")}；停工楼放行上班 {Patcher.ActiveLent} 次）");
             list.Sort((a, b) => a.Value.Eff.CompareTo(b.Value.Eff));
             int shown = 0;
             foreach (var kv in list) { if (!all && (kv.Value.State == 0 || kv.Value.State == 3)) continue; if (shown++ >= (all ? 200 : 15)) break; sb.Append("\n   ").Append(Line(kv.Key, kv.Value)); }
