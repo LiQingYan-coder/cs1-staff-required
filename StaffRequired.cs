@@ -104,7 +104,7 @@ namespace StaffRequired
 
     public class Mod : IUserMod
     {
-        public string Name => "Staff Required 缺人停工 0.5.11";
+        public string Name => "Staff Required 缺人停工 0.5.12";
         public string Description => "员工到不了岗，楼就开不了工：交通差、没公交，工厂和服务都会受影响。所有有岗位的建筑同一套标准，按类型可选。";
 
         public void OnEnabled() { Settings.Load(); HarmonyHelper.DoOnHarmonyReady(Patcher.PatchAll); }
@@ -121,8 +121,9 @@ namespace StaffRequired
             var g = H(1).AddGroup("缺人停工 设置（改完即时生效）");
             UIx.Drop(g, "员工怎么算", new[] { "在编：招到人就算", "到岗·绝对：此刻在楼里才算（推荐）", "到岗·对比全城平均：来不了才扣" },
                 Mathf.Clamp(s.Mode, 0, 2), i => { s.Mode = i; Settings.Save(); });
-            UIx.Slider(g, "人走后的余量：按最近几个游戏小时的平均在岗人数算（有人进楼立刻开工；人走了按平均慢慢降，降到停工线以下才停；0 = 只看此刻；默认 8）", 0f, 24f, 1f, s.WindowHours, v => { s.WindowHours = v; Settings.Save(); });
+            UIx.Slider(g, "人走后的余量：按最近几个游戏小时的平均在岗人数算（有人进楼立刻开工；人走了按平均慢慢降，降到停工线以下才停；0 = 只看此刻；默认 12：白天攒的余量撑过夜）", 0f, 24f, 1f, s.WindowHours, v => { s.WindowHours = v; Settings.Save(); });
             UIx.Check(g, "城市服务也用这个余量（默认关：城市服务已经排班）", s.WindowServices, b => { s.WindowServices = b; Settings.Save(); });
+            UIx.Slider(g, "一天变慢几倍（钟点和日历一起变慢，车和人的速度不变；同样的路花的游戏小时变成 1/倍数；1 = 原版，默认 2）", 1f, 8f, 0.5f, s.DaySlow, v => { s.DaySlow = v; Settings.Save(); });
             UIx.Slider(g, "商业/工业/办公 停工线 %（到岗人数 ÷ 岗位数低于它就停工；原版作息下夜里本来就只有一成左右的人在，默认 5）", 0f, 90f, 1f, s.StopBelowPercent, v => { s.StopBelowPercent = v; Settings.Save(); });
             UIx.Slider(g, "商业/工业/办公 满效线 %（到岗率达到它就满产；停工线到满效线之间按原版预算曲线降效，默认 10）", 1f, 100f, 1f, s.FullAtPercent, v => { s.FullAtPercent = v; Settings.Save(); });
             UIx.Slider(g, "城市服务 停工线 %（到岗人数 ÷ 本班岗位数；排班后一班约占全部岗位的 1/班次数，默认 20）", 0f, 90f, 1f, s.SvcStop, v => { s.SvcStop = v; Settings.Save(); });
@@ -209,7 +210,8 @@ namespace StaffRequired
         public bool JobHopOn = true;
         public bool TraceOn = true;   // 0.5.7 逐人追踪
         // 0.5.11 人走后的余量：按最近 N 游戏小时平均在岗人数（0 = 关，只看此刻）；默认只用于商业/工业/办公
-        public float WindowHours = 8f; public bool WindowServices = false;
+        public float WindowHours = 12f; public bool WindowServices = false;   // 0.5.12 默认 12：白天上班攒的余量能撑过夜（用户：商业/工业白天忙、晚上靠余量续，形成早晚高峰）
+        public float DaySlow = 2f;   // 0.5.12 一天变慢几倍（1 = 原版）
         public int SettingsVersion = 0;
 
         static bool[] AllOn() { var a = new bool[Cats.Names.Length]; for (int i = 0; i < a.Length; i++) a[i] = true; return a; }
@@ -258,6 +260,14 @@ namespace StaffRequired
                 // 0.5.0：新字段在旧文件里没有，XmlSerializer 保留字段初始值 = 默认值；这里只记版本、写日志
                 I.SettingsVersion = 4;
                 Debug.Log($"[StaffRequired] 设置迁移到 0.5.0：就近工作 开，距离分量 ×{I.JobDistWeight:0}，超过 {I.JobHopKm:0.#} 公里且附近空岗近 {I.JobHopGain:0}% 才换，冷却 {I.JobHopCooldownDays:0} 天，每小时最多 {I.JobHopPerHour:0} 人");
+                Save();
+            }
+            if (I.SettingsVersion < 5)
+            {
+                // 0.5.12：余量默认 8 → 12 小时（撑过夜）；新增一天变慢，默认 2 倍
+                if (Mathf.Approximately(I.WindowHours, 8f)) I.WindowHours = 12f;
+                I.SettingsVersion = 5;
+                Debug.Log($"[StaffRequired] 设置迁移到 0.5.12：人走后余量 {I.WindowHours:0} 小时，一天变慢 ×{I.DaySlow:0.#}");
                 Save();
             }
         }
@@ -621,7 +631,7 @@ namespace StaffRequired
         public const byte Walk = 0, Wait = 1, Transit = 2, Car = 3, Bike = 4, Taxi = 5;
         public static readonly string[] Name = { "步行", "等车", "公共交通", "开车", "自行车", "出租车" };
         public static readonly string[] Kind = { "公交车", "地铁", "火车", "有轨电车", "无轨电车", "渡轮", "单轨", "缆车", "飞艇/直升机/飞机" };
-        public static float Minutes(uint frames) { try { return frames * SimulationManager.DAYTIME_FRAME_TO_HOUR * 60f; } catch { return frames / 60f; } }
+        public static float Minutes(uint frames) { try { return frames * SimulationManager.DAYTIME_FRAME_TO_HOUR * 60f / DaySlow.K; } catch { return frames / 60f; } }   // 0.5.12：一天变慢后同样的帧数是更短的游戏时间
         public static string Dur(uint frames) { float m = Minutes(frames); int h = (int)(m / 60); return (h > 0 ? h + " 小时 " : "") + ((int)(m % 60)) + " 分"; }
         // 当前在用什么方式；kind 返回公共交通的种类位
         public static byte Detect(uint c, Citizen[] cits, CitizenInstance[] insts, out int kind)
@@ -1150,6 +1160,27 @@ namespace StaffRequired
         public static void Reset() { lock (map) map.Clear(); Total = 0; }
     }
 
+    // ---------------- 一天变慢（0.5.12，用户 2026-12-20「游戏时间流逝比较快，调慢一些时间流速」） ----------------
+    // 原版（SimulationManager.SimulationStep 反汇编核过）：每帧先调 OnBeforeSimulationFrame，再 帧号+1、日期 += m_timePerFrame，
+    //   然后 钟点帧 = (帧号 + m_dayTimeOffsetFrames) & 65535。所以在 OnBefore 里按 (k-1)/k 的几率「这一帧钟不走」：
+    //   偏移 -1 抵掉帧号 +1，日期先减一帧的时长抵掉随后的加。钟点和日历一起慢 k 倍；车、人、经济照旧按帧跑。
+    // 效果：同样走 1 公里，花的游戏小时变成 1/k；夜晚、白天都更长。
+    public static class DaySlow
+    {
+        static float acc;
+        public static float K => Mathf.Clamp(Settings.I.DaySlow, 1f, 8f);
+        public static void Tick()
+        {
+            float k = K; if (k <= 1.001f) return;
+            var sm = Singleton<SimulationManager>.instance;
+            if (!sm.m_enableDayNight) return;
+            acc += 1f / k;
+            if (acc >= 1f) { acc -= 1f; return; }   // 这一帧钟照常走
+            sm.m_dayTimeOffsetFrames = sm.m_dayTimeOffsetFrames - 1u;
+            var md = sm.m_metaData; if (md != null) md.m_currentDateTime = md.m_currentDateTime - sm.m_timePerFrame;
+        }
+    }
+
     // ---------------- 和丧尸 mod 联动（0.5.2，按名字反射，丧尸 mod 没装就全部返回 false） ----------------
     public static class ZBridge
     {
@@ -1182,7 +1213,8 @@ namespace StaffRequired
     public static class Shift
     {
         public static int Sent, Home, Held, Hidden;
-        public const float FramesPerHour = 65536f / 24f;   // SimulationManager.DAYTIME_FRAMES = 65536（.cctor 核过）
+        public const float BaseFramesPerHour = 65536f / 24f;   // SimulationManager.DAYTIME_FRAMES = 65536（.cctor 核过）
+        public static float FramesPerHour => BaseFramesPerHour * DaySlow.K;   // 0.5.12：一天变慢后，一个游戏小时的帧数按倍数放大
         public static bool IsShiftCat(int cat) => cat >= 0 && cat <= 12;   // 电力…交通；产业区(13)、公园等(14)、商业工业办公不排班
         public static bool IsShiftBuilding(ushort id)
         {
@@ -1230,6 +1262,10 @@ namespace StaffRequired
             bool mod = (Input.GetKey(KeyCode.LeftControl) || Input.GetKey(KeyCode.RightControl)) && (Input.GetKey(KeyCode.LeftShift) || Input.GetKey(KeyCode.RightShift));
             if (mod && Input.GetKeyDown(KeyCode.C)) TablePanel.Toggle();
             try { Experiment.Update(); } catch (Exception e) { Debug.LogWarning("[Experiment] " + e.Message); }
+        }
+        public override void OnBeforeSimulationFrame()
+        {
+            try { DaySlow.Tick(); } catch (Exception e) { Stats.Error(e); }
         }
         public override void OnAfterSimulationFrame()
         {
