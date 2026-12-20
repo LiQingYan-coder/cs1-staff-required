@@ -104,7 +104,7 @@ namespace StaffRequired
 
     public class Mod : IUserMod
     {
-        public string Name => "Staff Required 缺人停工 0.5.9";
+        public string Name => "Staff Required 缺人停工 0.5.10";
         public string Description => "员工到不了岗，楼就开不了工：交通差、没公交，工厂和服务都会受影响。所有有岗位的建筑同一套标准，按类型可选。";
 
         public void OnEnabled() { Settings.Load(); HarmonyHelper.DoOnHarmonyReady(Patcher.PatchAll); }
@@ -1068,7 +1068,8 @@ namespace StaffRequired
             {
                 if (!File.Exists(FileP)) return;
                 foreach (var ln in File.ReadAllLines(FileP)) { int k = ln.IndexOf('='); if (k > 0) Kv[ln.Substring(0, k).Trim()] = ln.Substring(k + 1).Trim(); }
-                File.Copy(FileP, FileP + ".done", true); File.Delete(FileP);
+                // 0.5.10：不再改名成 .done（其他 mod 读不到，又去读 .done，结果泄漏到玩家自己开的下一局）；文件由实验脚本收尾时删除，另带过期时间
+                string ex; long exp; if (!Kv.TryGetValue("expires", out ex) || !long.TryParse(ex, out exp) || DateTime.UtcNow.Ticks > exp) { Debug.Log("[Experiment] 实验文件已过期，忽略"); Kv.Clear(); return; }
                 float min = 8f; string v;
                 if (Kv.TryGetValue("minutes", out v)) float.TryParse(v, out min);
                 if (Kv.TryGetValue("speed", out v)) int.TryParse(v, out speed);
