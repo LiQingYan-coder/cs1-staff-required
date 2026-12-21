@@ -835,7 +835,7 @@ namespace StaffRequired
         // 0.6.0：市民此刻在哪栋楼上班（上次看到在岗的楼）。不在岗就移除；再次看到在岗 = 一次进楼
         static readonly Dictionary<uint, ushort> atWork = new Dictionary<uint, ushort>();
         public static int Group(int cat) { var s = Settings.I; return cat == Cats.Commercial ? 0 : cat == Cats.Industrial ? 1 : cat == Cats.Office ? 2 : s.ShiftOn && Shift.IsShiftCat(cat) ? 3 : 4; }
-        public static readonly string[] GroupName = { "商业", "工业", "办公", "三班倒服务", "不排班" };
+        public static readonly string[] GroupName = { "商业", "工业", "办公", "城市服务", "城市服务等" };   // 0.6.5：排班已取消，第 3 组不会再出现
         public static float Avg(int cat) => Mathf.Clamp(Settings.I.CreditTargetPct, 1f, 100f);   // 0.6.3：所有建筑同一个「平均」；Group 只用于日志分组
         public static float Target(int wp, int cat) => Mathf.Max(0.1f, wp * Avg(cat) / 100f);   // 一天要来几人次
         public static float PerArrival(int wp, int cat) => 24f / Target(wp, cat);
@@ -1563,7 +1563,7 @@ namespace StaffRequired
             body.autoSize = false; body.wordWrap = true; body.width = 356; body.height = 230;
             legend = AddUIComponent<UILabel>(); legend.isInteractive = false; legend.textScale = 0.65f; legend.relativePosition = new Vector3(12, 272);
             legend.autoSize = false; legend.wordWrap = true; legend.width = 356; legend.height = 54;
-            legend.text = "图例：到岗·绝对：有效人手 = 此刻在楼里的人 ÷ 岗位（城市服务排班时 ÷ 本班岗位）。到满效线 = 等效预算 100%，往下按原版预算曲线降效，低于停工线停工；城市服务人多像加预算，最多产出 125%。Ctrl+Shift+C 打开居民通勤表；「员工通勤」看每个人怎么来、花多久（游戏时间）、哪一班；列表按状态排，颜色：绿=工作中 蓝=来上班 灰=下班中 白=在家 黄=在外面，【慢】=通勤偏慢。按住面板空白处可拖动。";
+            legend.text = "图例：开着「来一人续一段」时，员工每进楼一次给楼续一段营业时间（每人续 24÷(岗位数×平均) 小时），余量耗光才停工，营业时就是原版效率。建筑信息栏顶上橙色的「工人不足」是原版的提示（看在编人数够不够），不是本 mod 停工；本 mod 停工时余量为 0。Ctrl+Shift+C 打开居民通勤表；「员工通勤」看每个人怎么来、花多久（游戏时间）；列表按状态排，颜色：绿=工作中 蓝=来上班 灰=下班中 白=在家 黄=在外面，【慢】=通勤偏慢。按住面板空白处可拖动。";
             listBtn = AddUIComponent<UIButton>(); listBtn.width = 92; listBtn.height = 22; listBtn.relativePosition = new Vector3(width - 134, 8); listBtn.textScale = 0.7f;
             listBtn.normalBgSprite = "ButtonMenu"; listBtn.hoveredBgSprite = "ButtonMenuHovered"; listBtn.text = "员工通勤";
             listBtn.eventClick += (c, p) => { showList = !showList; next = 0; };
