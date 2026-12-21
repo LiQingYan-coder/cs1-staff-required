@@ -104,7 +104,7 @@ namespace StaffRequired
 
     public class Mod : IUserMod
     {
-        public string Name => "Staff Required 缺人停工 0.6.3";
+        public string Name => "Staff Required 缺人停工 0.6.4";
         public string Description => "员工到不了岗，楼就开不了工：交通差、没公交，工厂和服务都会受影响。所有有岗位的建筑同一套标准，按类型可选。";
 
         public void OnEnabled() { Settings.Load(); HarmonyHelper.DoOnHarmonyReady(Patcher.PatchAll); }
@@ -171,8 +171,6 @@ namespace StaffRequired
                 UIx.Check(c, Cats.Names[i], s.CatOn[i], b => { s.CatOn[k] = b; Settings.Save(); });
             }
             var tg = H(4).AddGroup("公共交通");
-            UIx.Check(tg, "线路一辆车都没有时，候车的人不再傻等（放弃坐车，原版会让他改走路或换方式）", s.GiveUpNoBus, b => { s.GiveUpNoBus = b; Settings.Save(); });
-            UIx.Slider(tg, "线路没车持续多久才让人放弃（模拟帧，60≈1秒；免得刚发车时误判）", 60f, 3600f, 60f, s.NoBusFrames, v => { s.NoBusFrames = v; Settings.Save(); });
             var p = H(5).AddGroup("员工面板（点开建筑时显示）");
             UIx.Check(p, "显示员工面板（服务建筑）", s.ShowPanel, b => { s.ShowPanel = b; Settings.Save(); });
             UIx.Check(p, "商业/工业/办公也显示（原版已有员工栏，这里多了到岗和通勤）", s.PanelPrivate, b => { s.PanelPrivate = b; Settings.Save(); });
@@ -209,7 +207,8 @@ namespace StaffRequired
         public static readonly float[] CarVanilla = { 0f, 5f, 15f, 20f, 10f };
         public bool ShowIcon = true, ShowPanel = true, PanelPrivate = false, LogSelected = true, PanelCollapsed = false;
         public float PanelX = 360f, PanelY = 120f, SlowSec = 60f, BikeKm = 2f, WaitShare = 40f, NoBusFrames = 600f;
-        public bool GiveUpNoBus = true, RequireLongCommute = true, TableCollapsed = false;
+        public bool GiveUpNoBus = false,   // 0.6.4 起不用（原版自己会放弃），字段留着兼容旧设置文件
+            RequireLongCommute = true, TableCollapsed = false;
         public float MinCityAtt = 15f, AttTolerance = 60f, AttSmooth = 15f, TableX = 420f, TableY = 80f, TableW = 900f, TableH = 560f, PanelW = 380f, PanelH = 360f;
         public bool[] CatOn = AllOn();
         // 0.5.0 就近工作（用户 2026-12-20 09:53 定：做「距离分量」和「就近跳槽」，不做硬半径）
@@ -1446,6 +1445,11 @@ namespace StaffRequired
         public static void Tick()
         {
             var sm = Singleton<SimulationManager>.instance; uint frame = sm.m_currentFrameIndex;
+            // 0.6.4（用户 2026-12-21「原版有等太久就不等的机制，就没必要画蛇添足」）：整段停用。
+            //   原版 HumanAI.SimulationStep（IL_0522–IL_0679，2026-12-21 反汇编核过）：候车（WaitingTransport）时 m_waitCounter 每步 1/2 几率 +1，
+            //   到 255 先标 BoredOfWaiting 并清零，再到 255 就清掉候车标志、调 InvalidPath 重新找路（可能改走路/换方式）
+            return;
+#pragma warning disable CS0162
             if ((frame & 255) != 0 || !Settings.I.GiveUpNoBus) return;
             var tm = Singleton<TransportManager>.instance; var lines = tm.m_lines.m_buffer; var nodes = Singleton<NetManager>.instance.m_nodes.m_buffer;
             deadStops.Clear(); deadNames.Clear();
