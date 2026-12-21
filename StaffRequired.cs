@@ -104,7 +104,7 @@ namespace StaffRequired
 
     public class Mod : IUserMod
     {
-        public string Name => "Staff Required 缺人停工 0.6.2";
+        public string Name => "Staff Required 缺人停工 0.6.3";
         public string Description => "员工到不了岗，楼就开不了工：交通差、没公交，工厂和服务都会受影响。所有有岗位的建筑同一套标准，按类型可选。";
 
         public void OnEnabled() { Settings.Load(); HarmonyHelper.DoOnHarmonyReady(Patcher.PatchAll); }
@@ -129,11 +129,7 @@ namespace StaffRequired
             // 「平均」：一天来「岗位数 × 平均」人次就全天营业；每人续 24 ÷ (岗位数 × 平均) 小时。分母是能招的岗位数，不是已招到的人。
             //   标签里的「30 岗每人续几小时」按打开设置页时的值算，改完重开设置页会刷新；实时数看统计日志「续时实测」一行
             string Ex(float a) => $"现在：30 岗每人续 {24f / (30f * Mathf.Max(1f, a) / 100f):0.#} 小时，4 岗每人续 {24f / (4f * Mathf.Max(1f, a) / 100f):0.#} 小时";
-            UIx.Slider(g, "平均 %・商业区（单班，默认 5：员工约两天上一次班 × 宽容一成）" + Ex(s.AvgCom), 1f, 100f, 1f, s.AvgCom, v => { s.AvgCom = v; Settings.Save(); });
-            UIx.Slider(g, "平均 %・工业区（含采掘，默认 5）" + Ex(s.AvgInd), 1f, 100f, 1f, s.AvgInd, v => { s.AvgInd = v; Settings.Save(); });
-            UIx.Slider(g, "平均 %・办公区（默认 5）" + Ex(s.AvgOff), 1f, 100f, 1f, s.AvgOff, v => { s.AvgOff = v; Settings.Save(); });
-            UIx.Slider(g, "平均 %・三班倒的城市服务（电力、水、医疗、消防等，默认 10：每班一成人到岗）" + Ex(s.AvgShift), 1f, 100f, 1f, s.AvgShift, v => { s.AvgShift = v; Settings.Save(); });
-            UIx.Slider(g, "平均 %・不排班的（产业区、公园、地标；排班关掉时城市服务也算这组，默认 10）" + Ex(s.AvgOther), 1f, 100f, 1f, s.AvgOther, v => { s.AvgOther = v; Settings.Save(); });
+            UIx.Slider(g, "平均 %（所有建筑同一个）：一天来「岗位数 × 平均」人次就全天营业，每人续 24÷(岗位数×平均) 小时；分母是能招的岗位数。默认 5。" + Ex(s.CreditTargetPct), 1f, 100f, 1f, s.CreditTargetPct, v => { s.CreditTargetPct = v; Settings.Save(); });
             UIx.Slider(g, "余量最多攒几小时", 6f, 72f, 6f, s.PrivCreditCap, v => { s.PrivCreditCap = v; Settings.Save(); });
             UIx.Slider(g, "商业/工业/办公 停工线 %（到岗人数 ÷ 岗位数低于它就停工；原版作息下夜里本来就只有一成左右的人在，默认 5）", 0f, 90f, 1f, s.StopBelowPercent, v => { s.StopBelowPercent = v; Settings.Save(); });
             UIx.Slider(g, "商业/工业/办公 满效线 %（到岗率达到它就满产；停工线到满效线之间按原版预算曲线降效，默认 10）", 1f, 100f, 1f, s.FullAtPercent, v => { s.FullAtPercent = v; Settings.Save(); });
@@ -205,7 +201,7 @@ namespace StaffRequired
         public int Mode = 1;
         public float StopBelowPercent = 5f, FullAtPercent = 10f;          // 商业/工业/办公（原版作息）
         public float SvcStop = 20f, SvcFull = 60f, MaxBudget = 150f;       // 城市服务（按本班岗位算）；人多 = 等效预算，上限同原版 150%
-        public bool Bonus = true, ShiftOn = true;
+        public bool Bonus = true, ShiftOn = false;   // 0.6.3 起默认关：用户 2026-12-21「三班倒取消，统一用小人默认的上班时间」
         public int Shifts = 3;
         public float ShiftStart = 6f, LeadDefault = 3f, LeadMax = 10f, CarJamSecPerKm = 150f;
         // 0.4.1 私家车拥有率（%，按年龄段：儿童/青少年/青年/成年/老人）；默认 = 原版 GetCarProbability(AgeGroup) 的值（反汇编核过）
@@ -231,7 +227,7 @@ namespace StaffRequired
         // 0.6.1（用户 2026-12-21「交通拥堵对所有建筑都要一样，不能小店都倒闭或大店都倒闭，包括电力，重做一套」）：
         //   所有建筑同一条：每进楼一人续 24 ÷ (岗位数 × 目标比例) 小时，不设上下限 → 一天来「岗位数 × 目标比例」人次就正好全天营业，和楼大小无关。
         //   城市服务另按最近 24 小时进楼人次 ÷ (岗位数 × 目标比例) 给人多加成（最高等效预算 MaxBudget）。
-        public float CreditTargetPct = 10f;   // 「平均」：用户 2026-12-21「30 个岗位平均一天来 3 个人就续一整天」
+        public float CreditTargetPct = 5f;   // 「平均」：用户 2026-12-21「30 个岗位平均一天来 3 个人就续一整天」
         public bool CreditServices = true;
         // 0.6.2（用户 2026-12-21「三班倒的一人续 8 小时；老百姓的楼单班、一个人可能两天才上一次班，来一次要能续两天；
         //   商业/工业/办公/三班倒 各开一个口子，我一边玩一边测」）：平均 = 宽容度 ÷ 正常几天来一次。
@@ -301,6 +297,11 @@ namespace StaffRequired
                 I.SettingsVersion = 6;
                 Save();
             }
+            if (I.SettingsVersion < 9)
+            {
+                // 0.6.3：取消三班倒，所有建筑一个「平均」，默认 5%（30 岗每人续 16 小时）
+                I.ShiftOn = false; I.CreditTargetPct = 5f;
+            }
             if (I.SettingsVersion < 8)
             {
                 // 0.6.2：0.6.1 的单个「平均」若被改过，带到不排班的那一组；其余用新默认值
@@ -308,7 +309,8 @@ namespace StaffRequired
             }
             if (I.SettingsVersion < 7)
             {
-                I.SettingsVersion = 8;
+                I.SettingsVersion = 9;
+                Debug.Log($"[StaffRequired] 设置迁移到 0.6.3：三班倒关，所有建筑 来一人续 24÷(岗位数×{I.CreditTargetPct:0}%) 小时");
                 Debug.Log($"[StaffRequired] 设置迁移到 0.6.1：所有建筑 来一人续一段，每人续 24÷(岗位数×{I.CreditTargetPct:0}%) 小时，城市服务{(I.CreditServices ? "也用" : "不用")}，余量上限 {I.PrivCreditCap:0} 小时");
                 Save();
             }
@@ -848,7 +850,7 @@ namespace StaffRequired
         static readonly Dictionary<uint, ushort> atWork = new Dictionary<uint, ushort>();
         public static int Group(int cat) { var s = Settings.I; return cat == Cats.Commercial ? 0 : cat == Cats.Industrial ? 1 : cat == Cats.Office ? 2 : s.ShiftOn && Shift.IsShiftCat(cat) ? 3 : 4; }
         public static readonly string[] GroupName = { "商业", "工业", "办公", "三班倒服务", "不排班" };
-        public static float Avg(int cat) { var s = Settings.I; var g = Group(cat); return Mathf.Clamp(g == 0 ? s.AvgCom : g == 1 ? s.AvgInd : g == 2 ? s.AvgOff : g == 3 ? s.AvgShift : s.AvgOther, 1f, 100f); }
+        public static float Avg(int cat) => Mathf.Clamp(Settings.I.CreditTargetPct, 1f, 100f);   // 0.6.3：所有建筑同一个「平均」；Group 只用于日志分组
         public static float Target(int wp, int cat) => Mathf.Max(0.1f, wp * Avg(cat) / 100f);   // 一天要来几人次
         public static float PerArrival(int wp, int cat) => 24f / Target(wp, cat);
         public static bool CreditOn(int cat) { var s = Settings.I; return s.PrivCredit && s.Mode == 1 && (Cats.IsPrivate(cat) || s.CreditServices); }
@@ -1526,7 +1528,7 @@ namespace StaffRequired
                 for (int g = 0; g < 5; g++)
                 {
                     if (cnt[g] == 0) continue;
-                    float a = g == 0 ? s.AvgCom : g == 1 ? s.AvgInd : g == 2 ? s.AvgOff : g == 3 ? s.AvgShift : s.AvgOther;
+                    float a = Mathf.Clamp(s.CreditTargetPct, 1f, 100f);
                     double perWp = rate[g] / wpS[g], perHired = hired[g] > 0 ? rate[g] / hired[g] : 0;
                     sb.Append($"{Core.GroupName[g]} {cnt[g]} 栋停工 {stop[g]}，每岗每天进楼 {perWp:0.00} 次（每个在编 {perHired:0.00} 次{(perHired > 0.001 ? "≈" + (1 / perHired).ToString("0.#") + " 天一次" : "")}），平均 {a:0}% → 30 岗每人续 {24f / (30f * a / 100f):0.#} 小时；");
                 }
