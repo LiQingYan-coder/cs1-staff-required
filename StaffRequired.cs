@@ -104,7 +104,7 @@ namespace StaffRequired
 
     public class Mod : IUserMod
     {
-        public string Name => "Staff Required 缺人停工 0.6.6";
+        public string Name => "Staff Required 缺人停工 0.6.7";
         public string Description => "员工到不了岗，楼就开不了工：交通差、没公交，工厂和服务都会受影响。所有有岗位的建筑同一套标准，按类型可选。";
 
         public void OnEnabled() { Settings.Load(); HarmonyHelper.DoOnHarmonyReady(Patcher.PatchAll); }
@@ -119,11 +119,7 @@ namespace StaffRequired
             var T = UIx.Tabs(helper, "生效清单", "停工规则", "就近工作", "交通", "面板");   // 0.6.5 删掉「城市服务排班」页（0.6.3 已取消排班）
             UIHelperBase H(int i) => T != null ? T[i] : helper;
             var g = H(1).AddGroup("缺人停工 设置（改完即时生效）");
-            UIx.Drop(g, "员工怎么算（「来一人续一段」只在「到岗·绝对」下起作用）", new[] { "在编：招到人就算", "到岗·绝对：此刻在楼里才算（推荐）", "到岗·对比全城平均：来不了才扣" },
-                Mathf.Clamp(s.Mode, 0, 2), i => { s.Mode = i; Settings.Save(); });
             UIx.Slider(g, "一天变慢几倍（钟点和日历一起变慢，车和人的速度不变；同样的路花的游戏小时变成 1/倍数；1 = 原版，默认 2）", 1f, 8f, 0.5f, s.DaySlow, v => { s.DaySlow = v; Settings.Save(); });
-            UIx.Check(g, "来一人续一段（员工每进楼一次就给楼续一段营业时间，按岗位比例算，大楼小楼门槛一样；余量耗光、楼里也没人才停工。开着时下面的停工线/满效线不起作用）", s.PrivCredit, b => { s.PrivCredit = b; Settings.Save(); });
-            UIx.Check(g, "城市服务（含电力、水、医疗等）也用来一人续一段（关掉后城市服务改按下面的旧停工线：原版作息下城市服务平时只有约 1%～6% 的人在楼里，低于 20% 停工线，大多会停工）", s.CreditServices, b => { s.CreditServices = b; Settings.Save(); });
             // 「平均」：一天来「岗位数 × 平均」人次就全天营业；每人续 24 ÷ (岗位数 × 平均) 小时。分母是能招的岗位数，不是已招到的人。
             //   标签里的「30 岗每人续几小时」按打开设置页时的值算，改完重开设置页会刷新；实时数看统计日志「续时实测」一行
             string Ex(float a) => $"现在：30 岗每人续 {24f / (30f * Mathf.Max(1f, a) / 100f):0.#} 小时，4 岗每人续 {24f / (4f * Mathf.Max(1f, a) / 100f):0.#} 小时";
@@ -145,21 +141,6 @@ namespace StaffRequired
             UIx.Slider(jh, "附近的空岗至少要近多少 % 才换（默认 40：原来 5 公里，新岗位要在 3 公里内）", 10f, 90f, 5f, s.JobHopGain, v => { s.JobHopGain = v; Settings.Save(); });
             UIx.Slider(jh, "同一个人换过之后，几个游戏日内不再换（默认 3）", 1f, 30f, 1f, s.JobHopCooldownDays, v => { s.JobHopCooldownDays = v; Settings.Save(); });
             UIx.Slider(jh, "全城每游戏小时最多换几个人（防止一下走光，楼直接停工；默认 30）", 1f, 200f, 1f, s.JobHopPerHour, v => { s.JobHopPerHour = v; Settings.Save(); });
-            // 0.6.5：下面这些只在关掉「来一人续一段」（或口径不是到岗·绝对）时才读；开着时代码根本不看它们（Evaluate 里 credit 分支只看余量）
-            var old = H(1).AddGroup("旧规则：只管「来一人续一段」没覆盖的建筑（上面两个勾都开着时，改这些没有任何效果）");
-            UIx.Slider(old, "人走后的余量：按最近几个游戏小时的平均在岗人数算（有人进楼立刻开工；人走了按平均慢慢降，降到停工线以下才停；0 = 只看此刻；默认 12：白天攒的余量撑过夜）", 0f, 24f, 1f, s.WindowHours, v => { s.WindowHours = v; Settings.Save(); });
-            UIx.Check(old, "城市服务也用这个余量（默认关）", s.WindowServices, b => { s.WindowServices = b; Settings.Save(); });
-            UIx.Slider(old, "商业/工业/办公 停工线 %（到岗人数 ÷ 岗位数低于它就停工；原版作息下夜里本来就只有一成左右的人在，默认 5）", 0f, 90f, 1f, s.StopBelowPercent, v => { s.StopBelowPercent = v; Settings.Save(); });
-            UIx.Slider(old, "商业/工业/办公 满效线 %（到岗率达到它就满产；停工线到满效线之间按原版预算曲线降效，默认 10）", 1f, 100f, 1f, s.FullAtPercent, v => { s.FullAtPercent = v; Settings.Save(); });
-            UIx.Slider(old, "城市服务 停工线 %（到岗人数 ÷ 岗位数，默认 20）", 0f, 90f, 1f, s.SvcStop, v => { s.SvcStop = v; Settings.Save(); });
-            UIx.Slider(old, "城市服务 满效线 %（到岗达到它 = 等效预算 100%，默认 60）", 1f, 100f, 1f, s.SvcFull, v => { s.SvcFull = v; Settings.Save(); });
-            UIx.Check(old, "城市服务人多有加成（到岗超过满效线，像调高预算一样提高产出；和你实际设的预算相乘，按原版曲线最多 125% 产出）", s.Bonus, b => { s.Bonus = b; Settings.Save(); });
-            UIx.Slider(old, "人多加成：等效预算上限 %（原版预算滑块最高 150%，对应产出 125%；默认 150）", 100f, 150f, 5f, s.MaxBudget, v => { s.MaxBudget = v; Settings.Save(); });
-            var g2 = H(1).AddGroup("「对比全城平均」口径专用（用到岗·绝对时不起作用）");
-            UIx.Slider(g2, "全城平均到岗率低于 % 时暂停扣分（说明是作息或步速等全局问题，不是哪栋楼交通差；默认 15）", 0f, 50f, 1f, s.MinCityAtt, v => { s.MinCityAtt = v; Settings.Save(); });
-            UIx.Slider(g2, "到岗容差 %（本楼平滑到岗率不低于全城平均的这个比例就不扣；默认 60，越低越宽松）", 10f, 100f, 5f, s.AttTolerance, v => { s.AttTolerance = v; Settings.Save(); });
-            UIx.Slider(g2, "到岗率平滑 %（每次采样占多少权重；越小越稳，避免小楼人数一跳一跳）", 5f, 100f, 5f, s.AttSmooth, v => { s.AttSmooth = v; Settings.Save(); });
-            UIx.Check(g2, "只有通勤也比全城平均长才扣（确认是交通问题，不是作息碰巧）", s.RequireLongCommute, b => { s.RequireLongCommute = b; Settings.Save(); });
             var c = H(0).AddGroup("哪些建筑适用（有岗位的都用同一套标准；没有岗位的设施不管）");
             for (int i = 0; i < Cats.Names.Length; i++)
             {
@@ -301,6 +282,8 @@ namespace StaffRequired
                 Save();
             }
             I.ShiftOn = false;   // 0.6.5 排班页已删，没有开关可开；丧尸「红色警报」不走这个开关
+            // 0.6.7（用户 2026-12-22「旧规则以及触发旧规则的开关都删掉，目前这个机制挺好」）：口径、来一人续一段、城市服务也续 三个开关从设置页删了，这里恒定；字段留着兼容旧设置文件
+            I.Mode = 1; I.PrivCredit = true; I.CreditServices = true;
         }
 
         public static void Save()
