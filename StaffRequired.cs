@@ -123,7 +123,7 @@ namespace StaffRequired
                 Mathf.Clamp(s.Mode, 0, 2), i => { s.Mode = i; Settings.Save(); });
             UIx.Slider(g, "一天变慢几倍（钟点和日历一起变慢，车和人的速度不变；同样的路花的游戏小时变成 1/倍数；1 = 原版，默认 2）", 1f, 8f, 0.5f, s.DaySlow, v => { s.DaySlow = v; Settings.Save(); });
             UIx.Check(g, "来一人续一段（员工每进楼一次就给楼续一段营业时间，按岗位比例算，大楼小楼门槛一样；余量耗光、楼里也没人才停工。开着时下面的停工线/满效线不起作用）", s.PrivCredit, b => { s.PrivCredit = b; Settings.Save(); });
-            UIx.Check(g, "城市服务（含电力、水、医疗等）也用来一人续一段", s.CreditServices, b => { s.CreditServices = b; Settings.Save(); });
+            UIx.Check(g, "城市服务（含电力、水、医疗等）也用来一人续一段（关掉后城市服务改按下面的旧停工线：原版作息下城市服务平时只有约 1%～6% 的人在楼里，低于 20% 停工线，大多会停工）", s.CreditServices, b => { s.CreditServices = b; Settings.Save(); });
             // 「平均」：一天来「岗位数 × 平均」人次就全天营业；每人续 24 ÷ (岗位数 × 平均) 小时。分母是能招的岗位数，不是已招到的人。
             //   标签里的「30 岗每人续几小时」按打开设置页时的值算，改完重开设置页会刷新；实时数看统计日志「续时实测」一行
             string Ex(float a) => $"现在：30 岗每人续 {24f / (30f * Mathf.Max(1f, a) / 100f):0.#} 小时，4 岗每人续 {24f / (4f * Mathf.Max(1f, a) / 100f):0.#} 小时";
@@ -176,7 +176,7 @@ namespace StaffRequired
             UIx.Slider(p, "建议骑自行车的距离上限（公里，家到单位直线）", 0.5f, 6f, 0.25f, s.BikeKm, v => { s.BikeKm = v; Settings.Save(); });
             UIx.Slider(p, "等车占通勤时间超过 % 就提示「班次不够」", 10f, 90f, 5f, s.WaitShare, v => { s.WaitShare = v; Settings.Save(); });
             p.AddButton("面板位置和大小复位", () => { s.PanelX = 360f; s.PanelY = 120f; s.PanelW = 380f; s.PanelH = 360f; s.TableX = 420f; s.TableY = 80f; s.TableW = 900f; s.TableH = 560f; s.PanelCollapsed = false; s.TableCollapsed = false; Settings.Save(); InspectorPanel.ResetPos(); });
-            p.AddButton("恢复全部默认值", () => { Settings.I = new Settings(); Settings.Save(); Debug.Log("[StaffRequired] 已恢复默认值，重开设置页可看到新数值"); });
+            p.AddButton("恢复全部默认值", () => { Settings.I = new Settings { SettingsVersion = Settings.Current }; Settings.Save(); Debug.Log("[StaffRequired] 已恢复默认值，重开设置页可看到新数值"); });
             p.AddButton("打开居民通勤表（Ctrl+Shift+C）", () => TablePanel.Toggle());
             p.AddButton("把当前统计写进日志", () => Debug.Log(Stats.Summary(true)));
             p.AddButton("把选中建筑所有员工的通勤写进日志", () => Debug.Log(Stats.CommuteDump()));
@@ -228,6 +228,7 @@ namespace StaffRequired
         //   三班倒：每人每天一班 × 宽容 10% = 10%（30 岗每人续 8 小时）；老百姓的楼：两天一次 × 10% = 5%（30 岗每人续 16 小时）
         public float AvgCom = 5f, AvgInd = 5f, AvgOff = 5f, AvgShift = 10f, AvgOther = 10f;
         public int SettingsVersion = 0;
+        public const int Current = 9;   // 0.6.5：「恢复默认值」要直接标成最新版本，否则下次启动迁移重跑、盖掉用户之后改的值
 
         static bool[] AllOn() { var a = new bool[Cats.Names.Length]; for (int i = 0; i < a.Length; i++) a[i] = true; return a; }
         public static Settings I = new Settings();
