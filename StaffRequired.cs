@@ -104,7 +104,7 @@ namespace StaffRequired
 
     public class Mod : IUserMod
     {
-        public string Name => "Staff Required 缺人停工 0.6.5";
+        public string Name => "Staff Required 缺人停工 0.6.6";
         public string Description => "员工到不了岗，楼就开不了工：交通差、没公交，工厂和服务都会受影响。所有有岗位的建筑同一套标准，按类型可选。";
 
         public void OnEnabled() { Settings.Load(); HarmonyHelper.DoOnHarmonyReady(Patcher.PatchAll); }
@@ -1000,12 +1000,18 @@ namespace StaffRequired
                 else if (eff < stop) { budget = 0f; state = 2; }
                 else { budget = Mathf.Clamp(100f * eff / full, 0f, cap); if (budget < 100f) state = 1; }
             }
-            // 图标：只撤掉自己加的，不动原版的
+            // 图标「工人不足」(NoWorkers)。
+            // 0.6.6（用户 2026-12-22 截图：垃圾焚化炉在编 30/30、余量 11.6 小时、状态正常，仍挂着「工人不足」）：
+            //   原版只有 PrivateBuildingAI.HandleWorkers 会加/撤这个图标（全程序集扫 IL 核过：常量 0x400000 / 0x4000000000400000 只在那里出现），
+            //   城市服务等 PlayerBuildingAI 原版从不碰它。原来只撤「本次运行里自己加的」（ourIcon 是内存数组），
+            //   读档后 ourIcon 清零，存档里带着的旧图标就再也没人撤 —— 永远挂着。
+            //   改法：原版不管的建筑由本 mod 全权负责，不停工就撤；原版会管的（商业/工业/办公）仍只撤自己加的。
             var noWorkers = new Notification.ProblemStruct(Notification.Problem1.NoWorkers);
             if (id < ourIcon.Length)
             {
+                bool vanillaOwns = info.m_buildingAI is PrivateBuildingAI;
                 if (state == 2 && s.ShowIcon) { b.m_problems = Notification.AddProblems(b.m_problems, noWorkers); ourIcon[id] = true; }
-                else if (ourIcon[id]) { b.m_problems = Notification.RemoveProblems(b.m_problems, noWorkers); ourIcon[id] = false; }
+                else if (ourIcon[id] || !vanillaOwns) { if ((b.m_problems & noWorkers).IsNotNone) b.m_problems = Notification.RemoveProblems(b.m_problems, noWorkers); ourIcon[id] = false; }
             }
             int l0, l1, l2, l3; Levels(id, ref b, info, out l0, out l1, out l2, out l3);
             Stats.Put(id, new Rec { Name = prev.Name ?? Singleton<BuildingManager>.instance.GetBuildingName(id, InstanceID.Empty) ?? info.name, Cat = cat, Wp = wp, Hired = hired, Present = present, Commuting = commuting,
@@ -1564,7 +1570,7 @@ namespace StaffRequired
             body.autoSize = false; body.wordWrap = true; body.width = 356; body.height = 230;
             legend = AddUIComponent<UILabel>(); legend.isInteractive = false; legend.textScale = 0.65f; legend.relativePosition = new Vector3(12, 272);
             legend.autoSize = false; legend.wordWrap = true; legend.width = 356; legend.height = 54;
-            legend.text = "图例：开着「来一人续一段」时，员工每进楼一次给楼续一段营业时间（每人续 24÷(岗位数×平均) 小时），余量耗光才停工，营业时就是原版效率。建筑信息栏顶上橙色的「工人不足」是原版的提示（看在编人数够不够），不是本 mod 停工；本 mod 停工时余量为 0。Ctrl+Shift+C 打开居民通勤表；「员工通勤」看每个人怎么来、花多久（游戏时间）；列表按状态排，颜色：绿=工作中 蓝=来上班 灰=下班中 白=在家 黄=在外面，【慢】=通勤偏慢。按住面板空白处可拖动。";
+            legend.text = "图例：开着「来一人续一段」时，员工每进楼一次给楼续一段营业时间（每人续 24÷(岗位数×平均) 小时），余量耗光才停工，营业时就是原版效率。建筑信息栏顶上的「工人不足」：城市服务只有本 mod 停工（余量为 0）时才会出现；商业/工业/办公原版也会按在编人数加。Ctrl+Shift+C 打开居民通勤表；「员工通勤」看每个人怎么来、花多久（游戏时间）；列表按状态排，颜色：绿=工作中 蓝=来上班 灰=下班中 白=在家 黄=在外面，【慢】=通勤偏慢。按住面板空白处可拖动。";
             listBtn = AddUIComponent<UIButton>(); listBtn.width = 92; listBtn.height = 22; listBtn.relativePosition = new Vector3(width - 134, 8); listBtn.textScale = 0.7f;
             listBtn.normalBgSprite = "ButtonMenu"; listBtn.hoveredBgSprite = "ButtonMenuHovered"; listBtn.text = "员工通勤";
             listBtn.eventClick += (c, p) => { showList = !showList; next = 0; };
