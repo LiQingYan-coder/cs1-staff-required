@@ -104,7 +104,7 @@ namespace StaffRequired
 
     public class Mod : IUserMod
     {
-        public string Name => "Staff Required 缺人停工 0.6.1";
+        public string Name => "Staff Required 缺人停工 0.6.2";
         public string Description => "员工到不了岗，楼就开不了工：交通差、没公交，工厂和服务都会受影响。所有有岗位的建筑同一套标准，按类型可选。";
 
         public void OnEnabled() { Settings.Load(); HarmonyHelper.DoOnHarmonyReady(Patcher.PatchAll); }
@@ -126,7 +126,14 @@ namespace StaffRequired
             UIx.Slider(g, "一天变慢几倍（钟点和日历一起变慢，车和人的速度不变；同样的路花的游戏小时变成 1/倍数；1 = 原版，默认 2）", 1f, 8f, 0.5f, s.DaySlow, v => { s.DaySlow = v; Settings.Save(); });
             UIx.Check(g, "来一人续一段（员工每进楼一次就给楼续一段营业时间，按岗位比例算，大楼小楼门槛一样；余量耗光、楼里也没人才停工。开着时下面的停工线/满效线不起作用）", s.PrivCredit, b => { s.PrivCredit = b; Settings.Save(); });
             UIx.Check(g, "城市服务（含电力、水、医疗等）也用来一人续一段", s.CreditServices, b => { s.CreditServices = b; Settings.Save(); });
-            UIx.Slider(g, "平均 %：一天来「岗位数 × 平均」人次就全天营业。分母是能招的岗位数，不是已招到的人（例：30 个岗位、在编 24 人，按 30 算，鼓励多招人）。默认 10：30 个岗位一天来 3 人次，每人续 8 小时，接力续满一天", 1f, 100f, 1f, s.CreditTargetPct, v => { s.CreditTargetPct = v; Settings.Save(); });
+            // 「平均」：一天来「岗位数 × 平均」人次就全天营业；每人续 24 ÷ (岗位数 × 平均) 小时。分母是能招的岗位数，不是已招到的人。
+            //   标签里的「30 岗每人续几小时」按打开设置页时的值算，改完重开设置页会刷新；实时数看统计日志「续时实测」一行
+            string Ex(float a) => $"现在：30 岗每人续 {24f / (30f * Mathf.Max(1f, a) / 100f):0.#} 小时，4 岗每人续 {24f / (4f * Mathf.Max(1f, a) / 100f):0.#} 小时";
+            UIx.Slider(g, "平均 %・商业区（单班，默认 5：员工约两天上一次班 × 宽容一成）" + Ex(s.AvgCom), 1f, 100f, 1f, s.AvgCom, v => { s.AvgCom = v; Settings.Save(); });
+            UIx.Slider(g, "平均 %・工业区（含采掘，默认 5）" + Ex(s.AvgInd), 1f, 100f, 1f, s.AvgInd, v => { s.AvgInd = v; Settings.Save(); });
+            UIx.Slider(g, "平均 %・办公区（默认 5）" + Ex(s.AvgOff), 1f, 100f, 1f, s.AvgOff, v => { s.AvgOff = v; Settings.Save(); });
+            UIx.Slider(g, "平均 %・三班倒的城市服务（电力、水、医疗、消防等，默认 10：每班一成人到岗）" + Ex(s.AvgShift), 1f, 100f, 1f, s.AvgShift, v => { s.AvgShift = v; Settings.Save(); });
+            UIx.Slider(g, "平均 %・不排班的（产业区、公园、地标；排班关掉时城市服务也算这组，默认 10）" + Ex(s.AvgOther), 1f, 100f, 1f, s.AvgOther, v => { s.AvgOther = v; Settings.Save(); });
             UIx.Slider(g, "余量最多攒几小时", 6f, 72f, 6f, s.PrivCreditCap, v => { s.PrivCreditCap = v; Settings.Save(); });
             UIx.Slider(g, "商业/工业/办公 停工线 %（到岗人数 ÷ 岗位数低于它就停工；原版作息下夜里本来就只有一成左右的人在，默认 5）", 0f, 90f, 1f, s.StopBelowPercent, v => { s.StopBelowPercent = v; Settings.Save(); });
             UIx.Slider(g, "商业/工业/办公 满效线 %（到岗率达到它就满产；停工线到满效线之间按原版预算曲线降效，默认 10）", 1f, 100f, 1f, s.FullAtPercent, v => { s.FullAtPercent = v; Settings.Save(); });
@@ -226,6 +233,10 @@ namespace StaffRequired
         //   城市服务另按最近 24 小时进楼人次 ÷ (岗位数 × 目标比例) 给人多加成（最高等效预算 MaxBudget）。
         public float CreditTargetPct = 10f;   // 「平均」：用户 2026-12-21「30 个岗位平均一天来 3 个人就续一整天」
         public bool CreditServices = true;
+        // 0.6.2（用户 2026-12-21「三班倒的一人续 8 小时；老百姓的楼单班、一个人可能两天才上一次班，来一次要能续两天；
+        //   商业/工业/办公/三班倒 各开一个口子，我一边玩一边测」）：平均 = 宽容度 ÷ 正常几天来一次。
+        //   三班倒：每人每天一班 × 宽容 10% = 10%（30 岗每人续 8 小时）；老百姓的楼：两天一次 × 10% = 5%（30 岗每人续 16 小时）
+        public float AvgCom = 5f, AvgInd = 5f, AvgOff = 5f, AvgShift = 10f, AvgOther = 10f;
         public int SettingsVersion = 0;
 
         static bool[] AllOn() { var a = new bool[Cats.Names.Length]; for (int i = 0; i < a.Length; i++) a[i] = true; return a; }
@@ -290,9 +301,14 @@ namespace StaffRequired
                 I.SettingsVersion = 6;
                 Save();
             }
+            if (I.SettingsVersion < 8)
+            {
+                // 0.6.2：0.6.1 的单个「平均」若被改过，带到不排班的那一组；其余用新默认值
+                if (!Mathf.Approximately(I.CreditTargetPct, 10f)) I.AvgOther = I.AvgShift = I.CreditTargetPct;
+            }
             if (I.SettingsVersion < 7)
             {
-                I.SettingsVersion = 7;
+                I.SettingsVersion = 8;
                 Debug.Log($"[StaffRequired] 设置迁移到 0.6.1：所有建筑 来一人续一段，每人续 24÷(岗位数×{I.CreditTargetPct:0}%) 小时，城市服务{(I.CreditServices ? "也用" : "不用")}，余量上限 {I.PrivCreditCap:0} 小时");
                 Save();
             }
@@ -830,8 +846,11 @@ namespace StaffRequired
         static readonly bool[] ourIcon = new bool[49152];
         // 0.6.0：市民此刻在哪栋楼上班（上次看到在岗的楼）。不在岗就移除；再次看到在岗 = 一次进楼
         static readonly Dictionary<uint, ushort> atWork = new Dictionary<uint, ushort>();
-        public static float Target(int wp) => Mathf.Max(0.1f, wp * Mathf.Clamp(Settings.I.CreditTargetPct, 1f, 100f) / 100f);   // 一天要来几人次
-        public static float PerArrival(int wp) => 24f / Target(wp);
+        public static int Group(int cat) { var s = Settings.I; return cat == Cats.Commercial ? 0 : cat == Cats.Industrial ? 1 : cat == Cats.Office ? 2 : s.ShiftOn && Shift.IsShiftCat(cat) ? 3 : 4; }
+        public static readonly string[] GroupName = { "商业", "工业", "办公", "三班倒服务", "不排班" };
+        public static float Avg(int cat) { var s = Settings.I; var g = Group(cat); return Mathf.Clamp(g == 0 ? s.AvgCom : g == 1 ? s.AvgInd : g == 2 ? s.AvgOff : g == 3 ? s.AvgShift : s.AvgOther, 1f, 100f); }
+        public static float Target(int wp, int cat) => Mathf.Max(0.1f, wp * Avg(cat) / 100f);   // 一天要来几人次
+        public static float PerArrival(int wp, int cat) => 24f / Target(wp, cat);
         public static bool CreditOn(int cat) { var s = Settings.I; return s.PrivCredit && s.Mode == 1 && (Cats.IsPrivate(cat) || s.CreditServices); }
 
         // 岗位数：私人建筑按原版公式（PrivateBuildingAI.CalculateWorkplaceCount，种子 = 建筑 ID）
@@ -965,11 +984,11 @@ namespace StaffRequired
             float people = useAvg ? Mathf.Max(present, avgP) : present;
             // 0.6.0 来一人续一段（只管商业/工业/办公、到岗·绝对口径）：余量按游戏小时往下走，每进楼一人 + PerArrival(wp)
             bool credit = CreditOn(cat);
-            float per = PerArrival(wp);
+            float per = PerArrival(wp, cat);
             float cr = prev.Frame == 0 ? s.PrivCreditStart : Mathf.Max(0f, prev.Credit - dtH);
             cr = Mathf.Min(Mathf.Max(s.PrivCreditCap, per), cr + arrived * per);
             // 最近 24 小时进楼人次（指数衰减计数）；读档后从「刚好达标」开始，不会一上来就判人多或人少
-            float rate = prev.Frame == 0 ? Target(wp) : prev.Rate * Mathf.Exp(-dtH / 24f) + arrived;
+            float rate = prev.Frame == 0 ? Target(wp, cat) : prev.Rate * Mathf.Exp(-dtH / 24f) + arrived;
             switch (s.Mode)
             {
                 case 0: eff = staffing; break;
@@ -1476,7 +1495,7 @@ namespace StaffRequired
         public static void Error(Exception e) { if (errors++ < 5) Debug.LogWarning("[StaffRequired] 内部异常（来自游戏或其他 mod，已原样抛出）: " + e.GetType().Name + " " + e.Message); }
 
         public static string Line(ushort id, Rec r) =>
-            $"{r.Name}（{Cats.Names[r.Cat].Split('（')[0]}）有效人手 {r.Eff * 100:0}% 等效预算 {r.Budget:0}% {StateName[r.State]}｜在编 {r.Hired}/{r.Wp} 到岗 {r.Present}（{Settings.I.WindowHours:0} 小时平均 {r.AvgPresent:0.0}）在路上 {r.Commuting}{(Core.CreditOn(r.Cat) ? $"｜余量 {r.Credit:0.0} 小时（每来一人 +{r.PerArrival:0.##}，近 24 小时 {r.Rate:0.0}/{Core.Target(r.Wp):0.#} 人次，累计 {r.Arrivals}）" : "")}｜通勤 {(r.CommuteN > 0 ? Modes.Dur((uint)(r.CommuteSec * 60)) : "未测到")}";
+            $"{r.Name}（{Cats.Names[r.Cat].Split('（')[0]}）有效人手 {r.Eff * 100:0}% 等效预算 {r.Budget:0}% {StateName[r.State]}｜在编 {r.Hired}/{r.Wp} 到岗 {r.Present}（{Settings.I.WindowHours:0} 小时平均 {r.AvgPresent:0.0}）在路上 {r.Commuting}{(Core.CreditOn(r.Cat) ? $"｜余量 {r.Credit:0.0} 小时（每来一人 +{r.PerArrival:0.##}，近 24 小时 {r.Rate:0.0}/{Core.Target(r.Wp, r.Cat):0.#} 人次，累计 {r.Arrivals}）" : "")}｜通勤 {(r.CommuteN > 0 ? Modes.Dur((uint)(r.CommuteSec * 60)) : "未测到")}";
 
         public static string CommuteDump()
         {
@@ -1498,6 +1517,20 @@ namespace StaffRequired
             var s = Settings.I;
             string clock = ""; try { var sm = Singleton<SimulationManager>.instance; float h = sm.m_currentDayTimeHour; clock = $"昼夜时钟 {(int)h:00}:{(int)((h % 1f) * 60):00}（{(sm.m_isNightTime ? "夜里" : "白天")}），"; } catch { }
             var sb = new StringBuilder($"[StaffRequired] 统计：{clock}涉及 {list.Count} 栋，正常 {n[0]}，降效 {n[1]}，停工 {n[2]}，未启用类型 {n[3]}（口径={(s.Mode == 0 ? "在编" : s.Mode == 1 ? "到岗绝对" : "到岗对比全城")}，全城平均到岗率 {(Core.CityAtt < 0 ? "标定中" : (Core.CityAtt * 100).ToString("0") + "%")}，商业工业办公 {s.StopBelowPercent}%/{s.FullAtPercent}%，城市服务 {s.SvcStop}%/{s.SvcFull}%{(s.Bonus ? "，加成上限 " + s.MaxBudget + "%" : "")}；排班 {(s.ShiftOn ? Shift.Count + " 班，累计 出门上班 " + Shift.Sent + " / 当班留岗 " + Shift.Held + " / 下班回家 " + Shift.Home + " / 不在班挡住 " + Shift.Hidden : "关")}；停工楼放行上班 {Patcher.ActiveLent} 次；停工楼留住员工 {Patcher.KeptStaff} 次；上班寻路失败 {PathFail.Total} 次；上班半路中断 {CommuteBreak.Total} 次；就近换工作 {(s.JobHopOn ? JobHop.Hops + " 人（距离分量 ×" + s.JobDistWeight.ToString("0") + "）" : "关")}）");
+            // 0.6.2 续时实测：Rate = 近 24 游戏小时进楼人次（指数衰减；读档时从达标值起步，头一天偏向设置值）
+            if (s.PrivCredit && s.Mode == 1)
+            {
+                double[] rate = new double[5], wpS = new double[5], hired = new double[5]; int[] cnt = new int[5], stop = new int[5];
+                foreach (var kv in list) { var r = kv.Value; if (!Core.CreditOn(r.Cat) || r.Wp <= 0) continue; int g = Core.Group(r.Cat); rate[g] += r.Rate; wpS[g] += r.Wp; hired[g] += r.Hired; cnt[g]++; if (r.State == 2) stop[g]++; }
+                sb.Append("\n   续时实测（近 24 游戏小时；读档后头一天偏向设置值）：");
+                for (int g = 0; g < 5; g++)
+                {
+                    if (cnt[g] == 0) continue;
+                    float a = g == 0 ? s.AvgCom : g == 1 ? s.AvgInd : g == 2 ? s.AvgOff : g == 3 ? s.AvgShift : s.AvgOther;
+                    double perWp = rate[g] / wpS[g], perHired = hired[g] > 0 ? rate[g] / hired[g] : 0;
+                    sb.Append($"{Core.GroupName[g]} {cnt[g]} 栋停工 {stop[g]}，每岗每天进楼 {perWp:0.00} 次（每个在编 {perHired:0.00} 次{(perHired > 0.001 ? "≈" + (1 / perHired).ToString("0.#") + " 天一次" : "")}），平均 {a:0}% → 30 岗每人续 {24f / (30f * a / 100f):0.#} 小时；");
+                }
+            }
             list.Sort((a, b) => a.Value.Eff.CompareTo(b.Value.Eff));
             int shown = 0;
             foreach (var kv in list) { if (!all && (kv.Value.State == 0 || kv.Value.State == 3)) continue; if (shown++ >= (all ? 200 : 15)) break; sb.Append("\n   ").Append(Line(kv.Key, kv.Value)); }
@@ -1676,7 +1709,7 @@ namespace StaffRequired
             }
             sb.Append($"平均通勤：{(r.CommuteN > 0 ? Modes.Dur((uint)(r.CommuteSec * 60)) + "（游戏时间，最近 " + r.CommuteN + " 次）" : "还没测到")}\n");
             if (Core.CreditOn(r.Cat))
-                sb.Append($"来一人续一段：余量 {r.Credit:0.0} 小时（每进楼一人 +{r.PerArrival:0.##} 小时，最多攒 {Mathf.Max(s.PrivCreditCap, r.PerArrival):0}）；近 24 小时进楼 {r.Rate:0.0} 人次，达标 {Core.Target(r.Wp):0.#}（岗位 {r.Wp} × 平均 {s.CreditTargetPct:0}%，在编 {r.Hired}）→ 等效预算 {r.Budget:0}% · {st[r.State]}\n");
+                sb.Append($"来一人续一段：余量 {r.Credit:0.0} 小时（每进楼一人 +{r.PerArrival:0.##} 小时，最多攒 {Mathf.Max(s.PrivCreditCap, r.PerArrival):0}）；近 24 小时进楼 {r.Rate:0.0} 人次，达标 {Core.Target(r.Wp, r.Cat):0.#}（岗位 {r.Wp} × {Core.GroupName[Core.Group(r.Cat)]}平均 {Core.Avg(r.Cat):0}%，在编 {r.Hired}）→ 等效预算 {r.Budget:0}% · {st[r.State]}\n");
             else
                 sb.Append($"有效人手 {r.Eff * 100:0}% → 等效预算 {r.Budget:0}% · {st[r.State]}（停工线 {(svcB ? s.SvcStop : s.StopBelowPercent)}%，满效线 {(svcB ? s.SvcFull : s.FullAtPercent)}%）\n");
             sb.Append($"全城失业：无学历 {u0}　小学 {u1}　中学 {u2}　大学 {u3}\n");
