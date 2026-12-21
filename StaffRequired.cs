@@ -104,7 +104,7 @@ namespace StaffRequired
 
     public class Mod : IUserMod
     {
-        public string Name => "Staff Required 缺人停工 0.6.4";
+        public string Name => "Staff Required 缺人停工 0.6.5";
         public string Description => "员工到不了岗，楼就开不了工：交通差、没公交，工厂和服务都会受影响。所有有岗位的建筑同一套标准，按类型可选。";
 
         public void OnEnabled() { Settings.Load(); HarmonyHelper.DoOnHarmonyReady(Patcher.PatchAll); }
@@ -116,13 +116,11 @@ namespace StaffRequired
 
         public void OnSettingsUI(UIHelperBase helper)
         {
-            var T = UIx.Tabs(helper, "生效清单", "停工规则", "城市服务排班", "就近工作", "交通", "面板");
+            var T = UIx.Tabs(helper, "生效清单", "停工规则", "就近工作", "交通", "面板");   // 0.6.5 删掉「城市服务排班」页（0.6.3 已取消排班）
             UIHelperBase H(int i) => T != null ? T[i] : helper;
             var g = H(1).AddGroup("缺人停工 设置（改完即时生效）");
-            UIx.Drop(g, "员工怎么算", new[] { "在编：招到人就算", "到岗·绝对：此刻在楼里才算（推荐）", "到岗·对比全城平均：来不了才扣" },
+            UIx.Drop(g, "员工怎么算（「来一人续一段」只在「到岗·绝对」下起作用）", new[] { "在编：招到人就算", "到岗·绝对：此刻在楼里才算（推荐）", "到岗·对比全城平均：来不了才扣" },
                 Mathf.Clamp(s.Mode, 0, 2), i => { s.Mode = i; Settings.Save(); });
-            UIx.Slider(g, "人走后的余量：按最近几个游戏小时的平均在岗人数算（有人进楼立刻开工；人走了按平均慢慢降，降到停工线以下才停；0 = 只看此刻；默认 12：白天攒的余量撑过夜）", 0f, 24f, 1f, s.WindowHours, v => { s.WindowHours = v; Settings.Save(); });
-            UIx.Check(g, "城市服务也用这个余量（默认关：城市服务已经排班）", s.WindowServices, b => { s.WindowServices = b; Settings.Save(); });
             UIx.Slider(g, "一天变慢几倍（钟点和日历一起变慢，车和人的速度不变；同样的路花的游戏小时变成 1/倍数；1 = 原版，默认 2）", 1f, 8f, 0.5f, s.DaySlow, v => { s.DaySlow = v; Settings.Save(); });
             UIx.Check(g, "来一人续一段（员工每进楼一次就给楼续一段营业时间，按岗位比例算，大楼小楼门槛一样；余量耗光、楼里也没人才停工。开着时下面的停工线/满效线不起作用）", s.PrivCredit, b => { s.PrivCredit = b; Settings.Save(); });
             UIx.Check(g, "城市服务（含电力、水、医疗等）也用来一人续一段", s.CreditServices, b => { s.CreditServices = b; Settings.Save(); });
@@ -131,20 +129,8 @@ namespace StaffRequired
             string Ex(float a) => $"现在：30 岗每人续 {24f / (30f * Mathf.Max(1f, a) / 100f):0.#} 小时，4 岗每人续 {24f / (4f * Mathf.Max(1f, a) / 100f):0.#} 小时";
             UIx.Slider(g, "平均 %（所有建筑同一个）：一天来「岗位数 × 平均」人次就全天营业，每人续 24÷(岗位数×平均) 小时；分母是能招的岗位数。默认 5。" + Ex(s.CreditTargetPct), 1f, 100f, 1f, s.CreditTargetPct, v => { s.CreditTargetPct = v; Settings.Save(); });
             UIx.Slider(g, "余量最多攒几小时", 6f, 72f, 6f, s.PrivCreditCap, v => { s.PrivCreditCap = v; Settings.Save(); });
-            UIx.Slider(g, "商业/工业/办公 停工线 %（到岗人数 ÷ 岗位数低于它就停工；原版作息下夜里本来就只有一成左右的人在，默认 5）", 0f, 90f, 1f, s.StopBelowPercent, v => { s.StopBelowPercent = v; Settings.Save(); });
-            UIx.Slider(g, "商业/工业/办公 满效线 %（到岗率达到它就满产；停工线到满效线之间按原版预算曲线降效，默认 10）", 1f, 100f, 1f, s.FullAtPercent, v => { s.FullAtPercent = v; Settings.Save(); });
-            UIx.Slider(g, "城市服务 停工线 %（到岗人数 ÷ 本班岗位数；排班后一班约占全部岗位的 1/班次数，默认 20）", 0f, 90f, 1f, s.SvcStop, v => { s.SvcStop = v; Settings.Save(); });
-            UIx.Slider(g, "城市服务 满效线 %（本班到岗达到它 = 等效预算 100%，默认 60）", 1f, 100f, 1f, s.SvcFull, v => { s.SvcFull = v; Settings.Save(); });
-            UIx.Check(g, "城市服务人多有加成（到岗超过满效线，像调高预算一样提高产出；和你实际设的预算相乘，按原版曲线最多 125% 产出）", s.Bonus, b => { s.Bonus = b; Settings.Save(); });
-            UIx.Slider(g, "人多加成：等效预算上限 %（原版预算滑块最高 150%，对应产出 125%；默认 150）", 100f, 150f, 5f, s.MaxBudget, v => { s.MaxBudget = v; Settings.Save(); });
             UIx.Check(g, "停工时显示「缺工人」图标", s.ShowIcon, b => { s.ShowIcon = b; Settings.Save(); });
-            var sh = H(2).AddGroup("城市服务排班（原版没有班次：所有人早上去、下午回，夜里警局消防局几乎没人）");
-            UIx.Check(sh, "城市服务员工按班次上班（电力、水、暖、垃圾、医疗、殡葬、消防、警察、教育、邮政、道路、防灾、交通；商业工业办公、产业区、公园不排班）", s.ShiftOn, b => { s.ShiftOn = b; Settings.Save(); });
-            UIx.Slider(sh, "班次数（2 = 两班各 12 小时，3 = 三班各 8 小时；员工按编号分班）", 2f, 3f, 1f, s.Shifts, v => { s.Shifts = (int)v; Settings.Save(); });
-            UIx.Slider(sh, "第一班开始时间（游戏钟点，默认 6 点：三班为 6–14、14–22、22–6）", 0f, 23f, 1f, s.ShiftStart, v => { s.ShiftStart = v; Settings.Save(); });
-            UIx.Slider(sh, "没测到通勤时提前几小时出门（游戏小时；测到了就按他自己上次通勤用时，默认 3）", 0.5f, 8f, 0.5f, s.LeadDefault, v => { s.LeadDefault = v; Settings.Save(); });
-            UIx.Slider(sh, "最多提前几小时出门（通勤特别长的人也不超过这个，默认 10）", 2f, 16f, 1f, s.LeadMax, v => { s.LeadMax = v; Settings.Save(); });
-            var car = H(4).AddGroup("私家车拥有率（原版只有少数人有车：成年人 20%；每人按市民编号固定，改了立即生效）");
+            var car = H(3).AddGroup("私家车拥有率（原版只有少数人有车：成年人 20%；每人按市民编号固定，改了立即生效）");
             string[] ages = { "儿童", "青少年", "青年", "成年人", "老人" };
             for (int i = 0; i < 5; i++)
             {
@@ -152,13 +138,23 @@ namespace StaffRequired
                 UIx.Slider(car, $"{ages[i]}有私家车的几率 %（原版 {Settings.CarVanilla[i]:0}；注意原版先判自行车，抽中骑车的人不开车）", 0f, 100f, 1f, s.CarPct[i], v => { s.CarPct[k] = v; Settings.Save(); });
             }
             car.AddButton("私家车几率恢复原版", () => { s.CarPct = (float[])Settings.CarVanilla.Clone(); Settings.Save(); Debug.Log("[StaffRequired] 私家车几率已恢复原版，重开设置页可看到新数值"); });
-            var jh = H(3).AddGroup("就近工作（原版找工作时距离只算一点点，人有了工作就一辈子不换，常见城东住城西上班）");
+            var jh = H(2).AddGroup("就近工作（原版找工作时距离只算一点点，人有了工作就一辈子不换，常见城东住城西上班）");
             UIx.Slider(jh, "找工作时距离的分量 ×（1 = 原版；默认 10：3 公里外的空岗打分只剩约 1/10，附近有空岗就先配附近的）", 1f, 30f, 1f, s.JobDistWeight, v => { s.JobDistWeight = v; Settings.Save(); });
             UIx.Check(jh, "住得远的员工，家附近有同学历的空岗时辞职改去近处（在家时才换，不会半路走人）", s.JobHopOn, b => { s.JobHopOn = b; Settings.Save(); });
             UIx.Slider(jh, "家到单位直线超过多少公里才考虑换（默认 3）", 1f, 10f, 0.5f, s.JobHopKm, v => { s.JobHopKm = v; Settings.Save(); });
             UIx.Slider(jh, "附近的空岗至少要近多少 % 才换（默认 40：原来 5 公里，新岗位要在 3 公里内）", 10f, 90f, 5f, s.JobHopGain, v => { s.JobHopGain = v; Settings.Save(); });
             UIx.Slider(jh, "同一个人换过之后，几个游戏日内不再换（默认 3）", 1f, 30f, 1f, s.JobHopCooldownDays, v => { s.JobHopCooldownDays = v; Settings.Save(); });
             UIx.Slider(jh, "全城每游戏小时最多换几个人（防止一下走光，楼直接停工；默认 30）", 1f, 200f, 1f, s.JobHopPerHour, v => { s.JobHopPerHour = v; Settings.Save(); });
+            // 0.6.5：下面这些只在关掉「来一人续一段」（或口径不是到岗·绝对）时才读；开着时代码根本不看它们（Evaluate 里 credit 分支只看余量）
+            var old = H(1).AddGroup("旧规则：只管「来一人续一段」没覆盖的建筑（上面两个勾都开着时，改这些没有任何效果）");
+            UIx.Slider(old, "人走后的余量：按最近几个游戏小时的平均在岗人数算（有人进楼立刻开工；人走了按平均慢慢降，降到停工线以下才停；0 = 只看此刻；默认 12：白天攒的余量撑过夜）", 0f, 24f, 1f, s.WindowHours, v => { s.WindowHours = v; Settings.Save(); });
+            UIx.Check(old, "城市服务也用这个余量（默认关）", s.WindowServices, b => { s.WindowServices = b; Settings.Save(); });
+            UIx.Slider(old, "商业/工业/办公 停工线 %（到岗人数 ÷ 岗位数低于它就停工；原版作息下夜里本来就只有一成左右的人在，默认 5）", 0f, 90f, 1f, s.StopBelowPercent, v => { s.StopBelowPercent = v; Settings.Save(); });
+            UIx.Slider(old, "商业/工业/办公 满效线 %（到岗率达到它就满产；停工线到满效线之间按原版预算曲线降效，默认 10）", 1f, 100f, 1f, s.FullAtPercent, v => { s.FullAtPercent = v; Settings.Save(); });
+            UIx.Slider(old, "城市服务 停工线 %（到岗人数 ÷ 岗位数，默认 20）", 0f, 90f, 1f, s.SvcStop, v => { s.SvcStop = v; Settings.Save(); });
+            UIx.Slider(old, "城市服务 满效线 %（到岗达到它 = 等效预算 100%，默认 60）", 1f, 100f, 1f, s.SvcFull, v => { s.SvcFull = v; Settings.Save(); });
+            UIx.Check(old, "城市服务人多有加成（到岗超过满效线，像调高预算一样提高产出；和你实际设的预算相乘，按原版曲线最多 125% 产出）", s.Bonus, b => { s.Bonus = b; Settings.Save(); });
+            UIx.Slider(old, "人多加成：等效预算上限 %（原版预算滑块最高 150%，对应产出 125%；默认 150）", 100f, 150f, 5f, s.MaxBudget, v => { s.MaxBudget = v; Settings.Save(); });
             var g2 = H(1).AddGroup("「对比全城平均」口径专用（用到岗·绝对时不起作用）");
             UIx.Slider(g2, "全城平均到岗率低于 % 时暂停扣分（说明是作息或步速等全局问题，不是哪栋楼交通差；默认 15）", 0f, 50f, 1f, s.MinCityAtt, v => { s.MinCityAtt = v; Settings.Save(); });
             UIx.Slider(g2, "到岗容差 %（本楼平滑到岗率不低于全城平均的这个比例就不扣；默认 60，越低越宽松）", 10f, 100f, 5f, s.AttTolerance, v => { s.AttTolerance = v; Settings.Save(); });
@@ -170,11 +166,10 @@ namespace StaffRequired
                 int k = i;
                 UIx.Check(c, Cats.Names[i], s.CatOn[i], b => { s.CatOn[k] = b; Settings.Save(); });
             }
-            var tg = H(4).AddGroup("公共交通");
-            var p = H(5).AddGroup("员工面板（点开建筑时显示）");
+            var p = H(4).AddGroup("员工面板（点开建筑时显示）");
             UIx.Check(p, "显示员工面板（服务建筑）", s.ShowPanel, b => { s.ShowPanel = b; Settings.Save(); });
             UIx.Check(p, "商业/工业/办公也显示（原版已有员工栏，这里多了到岗和通勤）", s.PanelPrivate, b => { s.PanelPrivate = b; Settings.Save(); });
-            UIx.Check(p, "逐人追踪选中建筑的员工（排班决定、出门结果、寻路失败、状态变化，写到 StaffTrace 文件夹，不进游戏日志）", s.TraceOn, b => { s.TraceOn = b; Settings.Save(); });
+            UIx.Check(p, "逐人追踪选中建筑的员工（出门结果、寻路失败、状态变化，写到 StaffTrace 文件夹，不进游戏日志）", s.TraceOn, b => { s.TraceOn = b; Settings.Save(); });
             UIx.Check(p, "选中建筑时每 5 秒往日志写一行岗位诊断", s.LogSelected, b => { s.LogSelected = b; Settings.Save(); });
             UIx.Slider(p, "通勤超过多少秒算慢（这里的「秒」= 模拟帧 ÷ 60，1 游戏小时 ≈ 45 秒；默认 60 ≈ 1.3 游戏小时）", 10f, 600f, 5f, s.SlowSec, v => { s.SlowSec = v; Settings.Save(); });
             UIx.Slider(p, "开车每公里超过多少秒才算堵（低于它说明车速正常，时间花在走到车、停车上；默认 150）", 30f, 600f, 10f, s.CarJamSecPerKm, v => { s.CarJamSecPerKm = v; Settings.Save(); });
@@ -298,21 +293,13 @@ namespace StaffRequired
             }
             if (I.SettingsVersion < 9)
             {
-                // 0.6.3：取消三班倒，所有建筑一个「平均」，默认 5%（30 岗每人续 16 小时）
-                I.ShiftOn = false; I.CreditTargetPct = 5f;
-            }
-            if (I.SettingsVersion < 8)
-            {
-                // 0.6.2：0.6.1 的单个「平均」若被改过，带到不排班的那一组；其余用新默认值
-                if (!Mathf.Approximately(I.CreditTargetPct, 10f)) I.AvgOther = I.AvgShift = I.CreditTargetPct;
-            }
-            if (I.SettingsVersion < 7)
-            {
-                I.SettingsVersion = 9;
+                // 0.6.3：取消三班倒，所有建筑一个「平均」，默认 5%（30 岗每人续 16 小时）。
+                // 0.6.5 修：原来版本号只在 <7 时才改成 9 并存盘，7/8 版的设置每次启动都被重置成 5%（用户改的「平均」不保留）
+                I.ShiftOn = false; I.CreditTargetPct = 5f; I.SettingsVersion = 9;
                 Debug.Log($"[StaffRequired] 设置迁移到 0.6.3：三班倒关，所有建筑 来一人续 24÷(岗位数×{I.CreditTargetPct:0}%) 小时");
-                Debug.Log($"[StaffRequired] 设置迁移到 0.6.1：所有建筑 来一人续一段，每人续 24÷(岗位数×{I.CreditTargetPct:0}%) 小时，城市服务{(I.CreditServices ? "也用" : "不用")}，余量上限 {I.PrivCreditCap:0} 小时");
                 Save();
             }
+            I.ShiftOn = false;   // 0.6.5 排班页已删，没有开关可开；丧尸「红色警报」不走这个开关
         }
 
         public static void Save()
@@ -1715,7 +1702,7 @@ namespace StaffRequired
             }
             sb.Append($"平均通勤：{(r.CommuteN > 0 ? Modes.Dur((uint)(r.CommuteSec * 60)) + "（游戏时间，最近 " + r.CommuteN + " 次）" : "还没测到")}\n");
             if (Core.CreditOn(r.Cat))
-                sb.Append($"来一人续一段：余量 {r.Credit:0.0} 小时（每进楼一人 +{r.PerArrival:0.##} 小时，最多攒 {Mathf.Max(s.PrivCreditCap, r.PerArrival):0}）；近 24 小时进楼 {r.Rate:0.0} 人次，达标 {Core.Target(r.Wp, r.Cat):0.#}（岗位 {r.Wp} × {Core.GroupName[Core.Group(r.Cat)]}平均 {Core.Avg(r.Cat):0}%，在编 {r.Hired}）→ 等效预算 {r.Budget:0}% · {st[r.State]}\n");
+                sb.Append($"来一人续一段：余量 {r.Credit:0.0} 小时（每进楼一人 +{r.PerArrival:0.##} 小时，最多攒 {Mathf.Max(s.PrivCreditCap, r.PerArrival):0}）；近 24 小时进楼 {r.Rate:0.0} 人次，达标 {Core.Target(r.Wp, r.Cat):0.#}（岗位 {r.Wp} × 平均 {Core.Avg(r.Cat):0}%，在编 {r.Hired}）→ 等效预算 {r.Budget:0}% · {st[r.State]}\n");
             else
                 sb.Append($"有效人手 {r.Eff * 100:0}% → 等效预算 {r.Budget:0}% · {st[r.State]}（停工线 {(svcB ? s.SvcStop : s.StopBelowPercent)}%，满效线 {(svcB ? s.SvcFull : s.FullAtPercent)}%）\n");
             sb.Append($"全城失业：无学历 {u0}　小学 {u1}　中学 {u2}　大学 {u3}\n");
