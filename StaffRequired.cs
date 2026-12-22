@@ -104,7 +104,7 @@ namespace StaffRequired
 
     public class Mod : IUserMod
     {
-        public string Name => "Staff Required 缺人停工 0.6.7";
+        public string Name => "Staff Required 缺人停工 0.6.8";
         public string Description => "员工到不了岗，楼就开不了工：交通差、没公交，工厂和服务都会受影响。所有有岗位的建筑同一套标准，按类型可选。";
 
         public void OnEnabled() { Settings.Load(); HarmonyHelper.DoOnHarmonyReady(Patcher.PatchAll); }
@@ -1525,7 +1525,7 @@ namespace StaffRequired
     public class InspectorPanel : UIPanel
     {
         static InspectorPanel inst;
-        UILabel title, body, legend, mini; UIButton collapseBtn; UIDragHandle drag;
+        UILabel title, body, mini; UIButton collapseBtn; UIDragHandle drag;
         readonly List<UIComponent> fixedParts = new List<UIComponent>();
         float next, nextLog; ushort lastId; Sizer resize; UIButton sizer;
         bool showList; UIButton listBtn; readonly List<UIButton> rows = new List<UIButton>(); readonly List<uint> rowCit = new List<uint>();
@@ -1551,9 +1551,6 @@ namespace StaffRequired
             mini = AddUIComponent<UILabel>(); mini.isInteractive = false; mini.textScale = 0.75f; mini.relativePosition = new Vector3(12, 26);
             body = AddUIComponent<UILabel>(); body.isInteractive = false; body.textScale = 0.75f; body.relativePosition = new Vector3(12, 40);
             body.autoSize = false; body.wordWrap = true; body.width = 356; body.height = 230;
-            legend = AddUIComponent<UILabel>(); legend.isInteractive = false; legend.textScale = 0.65f; legend.relativePosition = new Vector3(12, 272);
-            legend.autoSize = false; legend.wordWrap = true; legend.width = 356; legend.height = 54;
-            legend.text = "图例：开着「来一人续一段」时，员工每进楼一次给楼续一段营业时间（每人续 24÷(岗位数×平均) 小时），余量耗光才停工，营业时就是原版效率。建筑信息栏顶上的「工人不足」：城市服务只有本 mod 停工（余量为 0）时才会出现；商业/工业/办公原版也会按在编人数加。Ctrl+Shift+C 打开居民通勤表；「员工通勤」看每个人怎么来、花多久（游戏时间）；列表按状态排，颜色：绿=工作中 蓝=来上班 灰=下班中 白=在家 黄=在外面，【慢】=通勤偏慢。按住面板空白处可拖动。";
             listBtn = AddUIComponent<UIButton>(); listBtn.width = 92; listBtn.height = 22; listBtn.relativePosition = new Vector3(width - 134, 8); listBtn.textScale = 0.7f;
             listBtn.normalBgSprite = "ButtonMenu"; listBtn.hoveredBgSprite = "ButtonMenuHovered"; listBtn.text = "员工通勤";
             listBtn.eventClick += (c, p) => { showList = !showList; next = 0; };
@@ -1583,9 +1580,8 @@ namespace StaffRequired
         {
             drag.width = width; drag.height = height;
             collapseBtn.relativePosition = new Vector3(width - 36, 6); listBtn.relativePosition = new Vector3(width - 134, 8);
-            body.width = width - 24; body.height = Mathf.Max(60, height - 110);
-            legend.width = width - 24; legend.relativePosition = new Vector3(12, height - 60);
-            int nRows = Mathf.Clamp((int)((height - 110) / 19), 3, rows.Count);
+            body.width = width - 24; body.height = Mathf.Max(60, height - 60);   // 0.6.8 删了底部图例（用户 2026-12-22「model 底下这些字可以删了」），正文和列表往下占满
+            int nRows = Mathf.Clamp((int)((height - 60) / 19), 3, rows.Count);
             for (int i = 0; i < rows.Count; i++) { rows[i].width = width - 24; if (i >= nRows) rows[i].isVisible = false; }
             visibleRows = nRows;
             sizer.relativePosition = new Vector3(width - 20, height - 20);
@@ -1598,7 +1594,7 @@ namespace StaffRequired
         void ApplyCollapse()
         {
             bool col = Settings.I.PanelCollapsed;
-            body.isVisible = !col && !showList; legend.isVisible = !col; mini.isVisible = col; if (listBtn != null) listBtn.isVisible = !col;
+            body.isVisible = !col && !showList; mini.isVisible = col; if (listBtn != null) listBtn.isVisible = !col;
             foreach (var b in rows) if (col || !showList) b.isVisible = false;
             height = col ? CollapsedHeight : Mathf.Max(240, Settings.I.PanelH); drag.height = height;
             if (sizer != null) { sizer.isVisible = !col; Layout(); }
