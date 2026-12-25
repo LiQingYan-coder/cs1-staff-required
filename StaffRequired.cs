@@ -104,7 +104,7 @@ namespace StaffRequired
 
     public class Mod : IUserMod
     {
-        public string Name => "Staff Required 缺人停工 0.6.10";
+        public string Name => "Staff Required 缺人停工 0.7.0";
         public string Description => "员工到不了岗，楼就开不了工：交通差、没公交，工厂和服务都会受影响。所有有岗位的建筑同一套标准，按类型可选。";
 
         public void OnEnabled() { Settings.Load(); HarmonyHelper.DoOnHarmonyReady(Patcher.PatchAll); }
@@ -116,7 +116,7 @@ namespace StaffRequired
 
         public void OnSettingsUI(UIHelperBase helper)
         {
-            var T = UIx.Tabs(helper, "生效清单", "停工规则", "就近工作", "交通", "面板");   // 0.6.5 删掉「城市服务排班」页（0.6.3 已取消排班）
+            var T = UIx.Tabs(helper, "生效清单", "停工规则", "就近工作", "通勤太远", "交通", "面板");   // 0.7.0 加「通勤太远」   // 0.6.5 删掉「城市服务排班」页（0.6.3 已取消排班）
             UIHelperBase H(int i) => T != null ? T[i] : helper;
             var g = H(1).AddGroup("缺人停工 设置（改完即时生效）");
             UIx.Slider(g, "一天变慢几倍（钟点和日历一起变慢，车和人的速度不变；同样的路花的游戏小时变成 1/倍数；1 = 原版，默认 2）", 1f, 8f, 0.5f, s.DaySlow, v => { s.DaySlow = v; Settings.Save(); });
@@ -128,7 +128,7 @@ namespace StaffRequired
             UIx.Slider(g, "每人续航(岗位·天)（进 1 人 = 给 1 个岗位续 N 天，全楼续 N 天 ÷ 岗位数。\n楼的「营业余量」每过 1 游戏小时减 1，减到 0 就停工。\n续航越长越宽松，越短越容易停工。默认 20，所有建筑同一个。\n" + Ex(nNow) + "）", 1f, 100f, 1f, nNow, v => { s.CreditTargetPct = 100f / Mathf.Max(1f, v); Settings.Save(); });
             UIx.Slider(g, "余量最多攒几小时（人来得再多，余量也只存到这么多；之后一个人都不来，最多再开这么久就停。\n小楼进 1 人就续得比它长时，按进 1 人的时长算。默认 24）", 6f, 72f, 6f, s.PrivCreditCap, v => { s.PrivCreditCap = v; Settings.Save(); });
             UIx.Check(g, "停工时显示「缺工人」图标", s.ShowIcon, b => { s.ShowIcon = b; Settings.Save(); });
-            var car = H(3).AddGroup("私家车拥有率（原版只有少数人有车：成年人 20%；每人按市民编号固定，改了立即生效）");
+            var car = H(4).AddGroup("私家车拥有率（原版只有少数人有车：成年人 20%；每人按市民编号固定，改了立即生效）");
             string[] ages = { "儿童", "青少年", "青年", "成年人", "老人" };
             for (int i = 0; i < 5; i++)
             {
@@ -149,12 +149,35 @@ namespace StaffRequired
                 int k = i;
                 UIx.Check(c, Cats.Names[i], s.CatOn[i], b => { s.CatOn[k] = b; Settings.Save(); });
             }
-            var p = H(4).AddGroup("员工面板（点开建筑时显示）");
+            var p = H(5).AddGroup("员工面板（点开建筑时显示）");
+        // 0.7.0 通勤太远就辞职/搬家（用户 2026-12-25 同意开做；设计见事项 docs\设计草案_通勤太远辞职搬家_20261225.md）
+            var cqg = H(3).AddGroup("通勤太远就辞职/搬家（默认关；关着时只计天数、不处理）");
+            UIx.Check(cqg, "启用（单程通勤连续几天太远，就辞职找近的工作；找不到就搬走）", s.CqOn, b => { s.CqOn = b; Settings.Save(); });
+            UIx.Slider(cqg, "单程超过几游戏小时算太远（已按「一天变慢」换算成游戏小时；默认 4）", 1f, 12f, 0.5f, s.CqHours, v => { s.CqHours = v; Settings.Save(); });
+            UIx.Slider(cqg, "同时要比全城平均长几倍（1 = 不比；防止全城本来就慢时大家一起走；默认 1.5）", 1f, 3f, 0.1f, s.CqCityRatio, v => { s.CqCityRatio = v; Settings.Save(); });
+            UIx.Slider(cqg, "连续几天太远才考虑（只数真去上班的日子；当天有一次不远就清零；默认 3）", 1f, 14f, 1f, s.CqDays, v => { s.CqDays = v; Settings.Save(); });
+            UIx.Slider(cqg, "到天数后真的走的几率 %（没抽中就重新数；默认 50）", 0f, 100f, 5f, s.CqPct, v => { s.CqPct = v; Settings.Save(); });
+            UIx.Check(cqg, "上班半路放弃的那次也算（按走了多久算；默认开）", s.CqCountBroken, b => { s.CqCountBroken = b; Settings.Save(); });
+            UIx.Check(cqg, "家附近有同学历的空岗才辞职（没有就直接搬走；默认开）", s.CqNeedVacancy, b => { s.CqNeedVacancy = b; Settings.Save(); });
+            UIx.Slider(cqg, "「家附近」是几公里内（直线；默认 2）", 0.5f, 5f, 0.5f, s.CqVacKm, v => { s.CqVacKm = v; Settings.Save(); });
+            UIx.Slider(cqg, "辞职后几个游戏日找不到工作就搬走（默认 5）", 1f, 30f, 1f, s.CqSeekDays, v => { s.CqSeekDays = v; Settings.Save(); });
+            UIx.Slider(cqg, "因为通勤最多换几次工作，再远就搬走（默认 2）", 1f, 5f, 1f, s.CqMaxQuits, v => { s.CqMaxQuits = v; Settings.Save(); });
+            UIx.Slider(cqg, "搬走时离开城市的几率 %（其余在城里换住处；默认 50）", 0f, 100f, 5f, s.CqLeavePct, v => { s.CqLeavePct = v; Settings.Save(); });
+            UIx.Slider(cqg, "换住处几天还没搬成就离开城市（默认 5）", 1f, 30f, 1f, s.CqForceLeaveDays, v => { s.CqForceLeaveDays = v; Settings.Save(); });
+            UIx.Check(cqg, "户主（家里的大人）搬走时整户一起走（关掉只走他一人；默认开）", s.CqWholeFamily, b => { s.CqWholeFamily = b; Settings.Save(); });
+            var cqk = H(3).AddGroup("防连锁（人走了楼停工、楼停工又逼人走）");
+            UIx.Slider(cqk, "单位在编人数低于岗位的 % 时，员工不走（单位已停工也不走；默认 50）", 0f, 100f, 5f, s.CqMinStaffPct, v => { s.CqMinStaffPct = v; Settings.Save(); });
+            UIx.Slider(cqk, "全城每游戏小时最多辞职几人（默认 20）", 1f, 200f, 1f, s.CqQuitPerHour, v => { s.CqQuitPerHour = v; Settings.Save(); });
+            UIx.Slider(cqk, "全城每游戏小时最多搬走几人（默认 10）", 1f, 100f, 1f, s.CqMovePerHour, v => { s.CqMovePerHour = v; Settings.Save(); });
+            UIx.Slider(cqk, "因通勤辞职、还没找到工作的人超过全城员工的 % 时暂停（默认 10）", 1f, 30f, 1f, s.CqMaxJoblessPct, v => { s.CqMaxJoblessPct = v; Settings.Save(); });
+            UIx.Slider(cqk, "处理过的人几个游戏日内不再判（默认 5）", 1f, 30f, 1f, s.CqCooldownDays, v => { s.CqCooldownDays = v; Settings.Save(); });
+            cqk.AddButton("本页恢复默认", () => { var cqd = new Settings(); s.CqOn = cqd.CqOn; s.CqHours = cqd.CqHours; s.CqCityRatio = cqd.CqCityRatio; s.CqDays = cqd.CqDays; s.CqPct = cqd.CqPct; s.CqCountBroken = cqd.CqCountBroken; s.CqNeedVacancy = cqd.CqNeedVacancy; s.CqVacKm = cqd.CqVacKm; s.CqSeekDays = cqd.CqSeekDays; s.CqMaxQuits = cqd.CqMaxQuits; s.CqLeavePct = cqd.CqLeavePct; s.CqForceLeaveDays = cqd.CqForceLeaveDays; s.CqWholeFamily = cqd.CqWholeFamily; s.CqMinStaffPct = cqd.CqMinStaffPct; s.CqQuitPerHour = cqd.CqQuitPerHour; s.CqMovePerHour = cqd.CqMovePerHour; s.CqMaxJoblessPct = cqd.CqMaxJoblessPct; s.CqCooldownDays = cqd.CqCooldownDays; Settings.Save(); Debug.Log("[StaffRequired] 「通勤太远」页已恢复默认，重开设置页可看到新数值"); });
+            cqk.AddButton("把「通勤太远」统计写进日志", () => Debug.Log(CommuteQuit.Summary()));
             UIx.Check(p, "显示员工面板（服务建筑）", s.ShowPanel, b => { s.ShowPanel = b; Settings.Save(); });
             UIx.Check(p, "商业/工业/办公也显示（原版已有员工栏，这里多了到岗和通勤）", s.PanelPrivate, b => { s.PanelPrivate = b; Settings.Save(); });
             UIx.Check(p, "逐人追踪选中建筑的员工（出门结果、寻路失败、状态变化，写到 StaffTrace 文件夹，不进游戏日志）", s.TraceOn, b => { s.TraceOn = b; Settings.Save(); });
             UIx.Check(p, "选中建筑时每 5 秒往日志写一行岗位诊断", s.LogSelected, b => { s.LogSelected = b; Settings.Save(); });
-            UIx.Slider(p, "通勤超过多少秒算慢（这里的「秒」= 模拟帧 ÷ 60，1 游戏小时 ≈ 45 秒；默认 60 ≈ 1.3 游戏小时）", 10f, 600f, 5f, s.SlowSec, v => { s.SlowSec = v; Settings.Save(); });
+            UIx.Slider(p, $"通勤超过多少秒算慢（这里的「秒」= 模拟帧 ÷ 60；按现在「一天变慢 ×{DaySlow.K:0.#}」，1 游戏小时 ≈ {45.5f * DaySlow.K:0} 秒，默认 60 ≈ {60f / (45.5f * DaySlow.K):0.#} 游戏小时）", 10f, 600f, 5f, s.SlowSec, v => { s.SlowSec = v; Settings.Save(); });
             UIx.Slider(p, "开车每公里超过多少秒才算堵（低于它说明车速正常，时间花在走到车、停车上；默认 150）", 30f, 600f, 10f, s.CarJamSecPerKm, v => { s.CarJamSecPerKm = v; Settings.Save(); });
             UIx.Slider(p, "建议骑自行车的距离上限（公里，家到单位直线）", 0.5f, 6f, 0.25f, s.BikeKm, v => { s.BikeKm = v; Settings.Save(); });
             UIx.Slider(p, "等车占通勤时间超过 % 就提示「班次不够」", 10f, 90f, 5f, s.WaitShare, v => { s.WaitShare = v; Settings.Save(); });
@@ -168,8 +191,8 @@ namespace StaffRequired
 
     public class Loading : LoadingExtensionBase
     {
-        public override void OnLevelLoaded(LoadMode mode) { Stats.Reset(); Transit.Reset(); JobHop.Reset(); ZBridge.Reset(); PathFail.Reset(); CommuteBreak.Reset(); InspectorPanel.Create(); Experiment.Start(); TablePanel.Create(); }
-        public override void OnLevelUnloading() { CitTrace.Close(); Experiment.On = false; InspectorPanel.Destroy(); TablePanel.Destroy(); Stats.Reset(); }
+        public override void OnLevelLoaded(LoadMode mode) { Stats.Reset(); Transit.Reset(); JobHop.Reset(); CommuteQuit.Reset(); ZBridge.Reset(); PathFail.Reset(); CommuteBreak.Reset(); InspectorPanel.Create(); Experiment.Start(); TablePanel.Create(); }
+        public override void OnLevelUnloading() { CitTrace.Close(); Experiment.On = false; InspectorPanel.Destroy(); TablePanel.Destroy(); Stats.Reset(); CommuteQuit.Reset(); }
     }
 
     public class Settings
@@ -210,6 +233,10 @@ namespace StaffRequired
         //   商业/工业/办公/三班倒 各开一个口子，我一边玩一边测」）：平均 = 宽容度 ÷ 正常几天来一次。
         //   三班倒：每人每天一班 × 宽容 10% = 10%（30 岗每人续 8 小时）；老百姓的楼：两天一次 × 10% = 5%（30 岗每人续 16 小时）
         public float AvgCom = 5f, AvgInd = 5f, AvgOff = 5f, AvgShift = 10f, AvgOther = 10f;
+        // 0.7.0 通勤太远就辞职/搬家（Cq = Commute Quit）；默认关
+        public bool CqOn = false, CqCountBroken = true, CqNeedVacancy = true, CqWholeFamily = true;
+        public float CqHours = 4f, CqCityRatio = 1.5f, CqDays = 3f, CqPct = 50f, CqVacKm = 2f, CqSeekDays = 5f, CqMaxQuits = 2f, CqLeavePct = 50f, CqForceLeaveDays = 5f,
+            CqMinStaffPct = 50f, CqQuitPerHour = 20f, CqMovePerHour = 10f, CqMaxJoblessPct = 10f, CqCooldownDays = 5f;
         public int SettingsVersion = 0;
         public const int Current = 9;   // 0.6.5：「恢复默认值」要直接标成最新版本，否则下次启动迁移重跑、盖掉用户之后改的值
 
@@ -892,6 +919,7 @@ namespace StaffRequired
                             {
                                 tr.T[tr.Cur] += frame - tr.LastSample;
                                 float sec = (frame - tr.Start) / 60f;
+                                if (sec > 0) CommuteQuit.OnTrip(c, frame - tr.Start, false);   // 0.7.0：超过 3600 的也算（原来被丢掉的正是最慢的那批）
                                 if (sec > 0 && sec < 3600)
                                 {
                                     cSum += sec; cN++; AddCityCommute(sec);
@@ -917,12 +945,12 @@ namespace StaffRequired
                                 if (ii != 0) tr.LastFlags = (uint)insts[ii].m_flags;
                                 tr.LastPct = WorkState.Progress(c, cits, insts);
                             }
-                            else if (tr != null) { Broken(c, id, tr, frame, "改去了别处"); lock (Trips) Trips.Remove(c); }
+                            else if (tr != null) { Broken(c, id, tr, frame, "改去了别处"); CommuteQuit.OnTrip(c, frame - tr.Start, true); lock (Trips) Trips.Remove(c); }
                         }
                         else
                         {
                             lock (atWork) atWork.Remove(c);
-                            if (tr != null) { Broken(c, id, tr, frame, loc == Citizen.Location.Home ? "回了家" : "去了别的楼"); lock (Trips) Trips.Remove(c); }
+                            if (tr != null) { Broken(c, id, tr, frame, loc == Citizen.Location.Home ? "回了家" : "去了别的楼"); CommuteQuit.OnTrip(c, frame - tr.Start, true); lock (Trips) Trips.Remove(c); }
                         }
                     }
                 }
@@ -1320,7 +1348,152 @@ namespace StaffRequired
         {
             try { Transit.Tick(); } catch (Exception e) { Stats.Error(e); }
             try { JobHop.Tick(); } catch (Exception e) { Stats.Error(e); }
+            try { CommuteQuit.Tick(); } catch (Exception e) { Stats.Error(e); }
             try { CitTrace.Tick(); } catch (Exception e) { Stats.Error(e); }
+        }
+    }
+
+    // ---------------- 通勤太远就辞职/搬家（0.7.0） ----------------
+    // 每完成一次去上班的通勤记一次（半路放弃的按设置也算），一个游戏日只按当天第一次算；当天有一次不远就清零。
+    // 连续 N 天太远 → 按几率进入名单：阶段 1 待辞职 → 2 找工作中 → 3 待搬走。动作只在他在家、没实体、不在车上时做（同就近换工作）。
+    // 辞职 Citizen.SetWorkplace(c,0,0)；换住处 ResidentAI.TryMoveFamily / TryMoveAwayFromHome；离城 CitizenManager.ReleaseCitizen（原版居民离城就是这样，反编译核过）。
+    // 不存档：读档后天数从零数，正在找工作的人就是普通的待业者。
+    public static class CommuteQuit
+    {
+        class St { public int Streak, LastDay = int.MinValue, StageDay, Quits, CoolUntil = int.MinValue; public byte Stage; public float LastH; public bool Tried; public ushort HomeAtTry; }
+        static readonly Dictionary<uint, St> map = new Dictionary<uint, St>();
+        static readonly List<uint> keys = new List<uint>();
+        public static int Triggered, Quit, Found, Moved, Left, Blocked, Skipped;
+        static string lastBlock = "";
+        static int hourQuit, hourMove; static uint hourStart, nextLog;
+        static readonly string[] StageName = { "", "待辞职", "已辞职·找工作", "待搬走" };
+
+        public static void Reset() { lock (map) map.Clear(); Triggered = Quit = Found = Moved = Left = Blocked = Skipped = 0; hourQuit = hourMove = 0; lastBlock = ""; }
+        static int Today() { try { return (int)(Singleton<SimulationManager>.instance.m_metaData.m_currentDateTime.Ticks / TimeSpan.TicksPerDay); } catch { return 0; } }
+
+        public static void OnTrip(uint c, uint frames, bool broken)
+        {
+            var s = Settings.I;
+            if (broken && !s.CqCountBroken) return;
+            float h = Modes.Minutes(frames) / 60f;
+            bool bad = h > s.CqHours;
+            if (bad && s.CqCityRatio > 1.01f && Core.CityCommute > 0f) bad = frames / 60f > Core.CityCommute * s.CqCityRatio;
+            int day = Today();
+            St st;
+            lock (map)
+            {
+                if (!map.TryGetValue(c, out st)) { if (!bad) return; st = new St(); map[c] = st; }
+                st.LastH = h;
+                if (st.Stage != 0) return;
+                if (!bad) { st.Streak = 0; if (st.CoolUntil < day) map.Remove(c); return; }
+                if (day == st.LastDay) return;
+                st.LastDay = day; st.Streak++;
+                if (st.Streak < (int)s.CqDays || day < st.CoolUntil) return;
+                st.Streak = 0;
+                if (Singleton<SimulationManager>.instance.m_randomizer.Int32(100u) >= (int)s.CqPct) return;
+                st.Stage = (byte)(st.Quits >= (int)s.CqMaxQuits ? 3 : 1); st.StageDay = day; Triggered++;
+            }
+        }
+
+        public static string Tag(uint c)
+        {
+            St st; lock (map) { if (!map.TryGetValue(c, out st)) return null; }
+            var s = Settings.I;
+            if (st.Stage == 0) return st.Streak > 0 ? $"太远 {st.Streak}/{(int)s.CqDays} 天" : null;
+            if (st.Stage == 2) return $"{StageName[2]}第 {Today() - st.StageDay + 1} 天";
+            return StageName[st.Stage];
+        }
+
+        static void Block(uint c, string why)
+        {
+            Blocked++; lastBlock = why;
+            uint frame = Singleton<SimulationManager>.instance.m_currentFrameIndex;
+            if (frame < nextLog) return; nextLog = frame + 4096;
+            Debug.Log($"[StaffRequired] 通勤太远·被拦下：{Singleton<CitizenManager>.instance.GetCitizenName(c) ?? "市民"} {why}，不走（累计拦下 {Blocked}）");
+        }
+        static void Log(string msg)
+        {
+            uint frame = Singleton<SimulationManager>.instance.m_currentFrameIndex;
+            if (frame < nextLog) return; nextLog = frame + 4096;
+            Debug.Log("[StaffRequired] 通勤太远·" + msg);
+        }
+
+        public static void Tick()
+        {
+            var s = Settings.I; if (!s.CqOn) return;
+            var sm = Singleton<SimulationManager>.instance; uint frame = sm.m_currentFrameIndex;
+            if ((frame & 63) != 0) return;
+            if (frame - hourStart > (uint)Shift.FramesPerHour) { hourStart = frame; hourQuit = hourMove = 0; }
+            int day = Today();
+            keys.Clear(); int seeking = 0;
+            lock (map) { foreach (var kv in map) { if (kv.Value.Stage != 0) keys.Add(kv.Key); if (kv.Value.Stage == 2) seeking++; } if (map.Count > 200000) map.Clear(); }
+            if (keys.Count == 0) return;
+            var cm = Singleton<CitizenManager>.instance; var cits = cm.m_citizens.m_buffer; var units = cm.m_units.m_buffer;
+            var bm = Singleton<BuildingManager>.instance; var bs = bm.m_buildings.m_buffer;
+            int totalHired = Stats.TotalHired();
+            int cool = (int)s.CqCooldownDays;
+            for (int n = 0; n < keys.Count && n < 256; n++)
+            {
+                uint c = keys[n]; St st; lock (map) { if (!map.TryGetValue(c, out st)) continue; }
+                if ((cits[c].m_flags & Citizen.Flags.Created) == 0 || cits[c].Dead) { lock (map) map.Remove(c); continue; }
+                ushort wb = cits[c].m_workBuilding, hb = cits[c].m_homeBuilding;
+                bool atHome = hb != 0 && cits[c].CurrentLocation == Citizen.Location.Home && cits[c].m_instance == 0 && cits[c].m_vehicle == 0;
+                string nm = cm.GetCitizenName(c) ?? "市民";
+                if (st.Stage == 1)
+                {
+                    if (wb == 0) { st.Stage = 2; st.StageDay = day; continue; }
+                    if (!atHome || hourQuit >= (int)s.CqQuitPerHour) continue;
+                    Rec r;
+                    if (Stats.TryGet(wb, out r) && r.Wp > 0 && (r.State == 2 || r.Hired * 100 < r.Wp * s.CqMinStaffPct)) { Block(c, $"单位「{bm.GetBuildingName(wb, InstanceID.Empty)}」在编 {r.Hired}/{r.Wp}{(r.State == 2 ? "、已停工" : "")}"); Done(st, day, cool); continue; }
+                    if (totalHired > 0 && seeking * 100 > totalHired * s.CqMaxJoblessPct) { Block(c, $"因通勤辞职还没找到工作的已有 {seeking} 人（超过全城员工 {totalHired} 的 {s.CqMaxJoblessPct:0}%）"); Done(st, day, cool); continue; }
+                    if (s.CqNeedVacancy && JobHop.NearVacancy((int)cits[c].EducationLevel, bs[hb].m_position, s.CqVacKm, wb) == 0) { st.Stage = 3; st.StageDay = day; Log($"{nm} 家附近 {s.CqVacKm:0.#} 公里内没有同学历空岗 → 准备搬走"); continue; }
+                    float km = (bs[hb].m_position - bs[wb].m_position).magnitude / 1000f;
+                    cits[c].SetWorkplace(c, 0, 0u);
+                    st.Stage = 2; st.StageDay = day; st.Quits++; Quit++; hourQuit++; seeking++;
+                    Log($"辞职：{nm} 家到「{bm.GetBuildingName(wb, InstanceID.Empty)}」{km:0.0} 公里，连续 {(int)s.CqDays} 天单程超过 {s.CqHours:0.#} 小时（最近 {st.LastH:0.0} 小时）→ 辞职找近的（本小时 {hourQuit}/{(int)s.CqQuitPerHour}，累计 {Quit}）");
+                }
+                else if (st.Stage == 2)
+                {
+                    if (wb != 0) { Found++; Done(st, day, cool); Log($"{nm} 找到新工作「{bm.GetBuildingName(wb, InstanceID.Empty)}」（累计 {Found}）"); continue; }
+                    if (day - st.StageDay >= (int)s.CqSeekDays) { st.Stage = 3; st.StageDay = day; }
+                }
+                else if (st.Stage == 3)
+                {
+                    if (hb == 0) { lock (map) map.Remove(c); continue; }
+                    if (st.Tried && hb != st.HomeAtTry) { Moved++; Done(st, day, cool); Log($"{nm} 在城里换了住处（累计 {Moved}）"); continue; }
+                    if (!atHome || hourMove >= (int)s.CqMovePerHour) continue;
+                    uint unit = bs[hb].FindCitizenUnit(CitizenUnit.Flags.Home, c);
+                    bool head = unit != 0 && (units[unit].m_citizen0 == c || units[unit].m_citizen1 == c);
+                    bool family = head && s.CqWholeFamily;
+                    bool leave = (st.Tried && day - st.StageDay >= (int)s.CqForceLeaveDays) || (!st.Tried && sm.m_randomizer.Int32(100u) < (int)s.CqLeavePct);
+                    if (leave)
+                    {
+                        int k = 0;
+                        if (family) { for (int i = 0; i < 5; i++) { uint m = units[unit].GetCitizen(i); if (m != 0 && m != c) { cm.ReleaseCitizen(m); k++; } } }
+                        cm.ReleaseCitizen(c); k++;
+                        Left += k; hourMove += k; lock (map) map.Remove(c);
+                        Log($"离开城市：{nm}{(family ? $" 一家 {k} 口" : "")}（{(st.Tried ? "换住处没搬成" : "抽中离城")}；累计离城 {Left} 人）");
+                    }
+                    else if (!st.Tried)
+                    {
+                        var ai = cits[c].GetCitizenInfo(c)?.m_citizenAI as ResidentAI;
+                        if (ai == null) { Skipped++; Done(st, day, cool); continue; }
+                        int size = 0; if (family) for (int i = 0; i < 5; i++) { uint m = units[unit].GetCitizen(i); if (m != 0 && !cits[m].Dead) size++; }
+                        if (family) ai.TryMoveFamily(c, ref cits[c], Mathf.Max(1, size)); else ai.TryMoveAwayFromHome(c, ref cits[c]);
+                        st.Tried = true; st.HomeAtTry = hb; st.StageDay = day; hourMove++;
+                        Log($"找新住处：{nm}{(family ? $" 一家 {size} 口" : "")}（{(int)s.CqForceLeaveDays} 天没搬成就离开城市）");
+                    }
+                }
+            }
+        }
+
+        static void Done(St st, int day, int cool) { st.Stage = 0; st.Streak = 0; st.Tried = false; st.CoolUntil = day + cool; }
+
+        public static string Summary()
+        {
+            int[] n = new int[4]; lock (map) foreach (var kv in map) n[kv.Value.Stage]++;
+            var s = Settings.I;
+            return $"通勤太远（{(s.CqOn ? "开" : "关，只计天数")}，超过 {s.CqHours:0.#} 小时 × 连续 {(int)s.CqDays} 天）：正在计天数 {n[0]} 人，待辞职 {n[1]}，找工作中 {n[2]}，待搬走 {n[3]}；累计 触发 {Triggered}、辞职 {Quit}、找到新工作 {Found}、换住处 {Moved}、离城 {Left} 人、被拦下 {Blocked}{(lastBlock.Length > 0 ? "（最近：" + lastBlock + "）" : "")}";
         }
     }
 
@@ -1340,15 +1513,16 @@ namespace StaffRequired
 
         public static void Tick()
         {
-            var s = Settings.I; if (!s.JobHopOn) return;
+            var s = Settings.I; if (!s.JobHopOn && !s.CqOn) return;
             var sm = Singleton<SimulationManager>.instance; uint frame = sm.m_currentFrameIndex;
-            if ((frame & 63) == 0) Sample(frame);
+            if ((frame & 63) == 0) Sample(frame);   // 0.7.0：「通勤太远」也要用空岗样本
+            if (!s.JobHopOn) return;
             if ((frame & 15) != 0) return;
             if (frame - hourStart > (uint)Shift.FramesPerHour) { hourStart = frame; hourHops = 0; }
             if (hourHops >= (int)s.JobHopPerHour) return;
             var cm = Singleton<CitizenManager>.instance; var cits = cm.m_citizens.m_buffer; var bs = Singleton<BuildingManager>.instance.m_buildings.m_buffer;
             float minM = s.JobHopKm * 1000f, keep = 1f - Mathf.Clamp(s.JobHopGain, 10f, 90f) / 100f;
-            uint cool = (uint)(Mathf.Clamp(s.JobHopCooldownDays, 1f, 30f) * 65536f);
+            uint cool = (uint)(Mathf.Clamp(s.JobHopCooldownDays, 1f, 30f) * 65536f * DaySlow.K);   // 0.7.0 修：一天变慢后一个游戏日的帧数也变多，原来「3 天」实际只有 1.5 天
             const Citizen.Flags skip = Citizen.Flags.Dead | Citizen.Flags.Sick | Citizen.Flags.Arrested | Citizen.Flags.Evacuating | Citizen.Flags.MovingIn | Citizen.Flags.Student | Citizen.Flags.Tourist | Citizen.Flags.DummyTraffic;
             for (int n = 0; n < 2048; n++)
             {
@@ -1381,6 +1555,14 @@ namespace StaffRequired
         }
 
         static float VecXZ(Vector3 a, Vector3 b) { float x = a.x - b.x, z = a.z - b.z; return Mathf.Sqrt(x * x + z * z); }
+        // 0.7.0 给「通勤太远」用：家附近 km 公里内有没有同学历空岗（不算现单位）；返回最近那栋，没有返回 0
+        public static ushort NearVacancy(int lv, Vector3 home, float km, ushort exclude)
+        {
+            if (lv < 0 || lv > 3) return 0; uint frame = Singleton<SimulationManager>.instance.m_currentFrameIndex;
+            float best = km * 1000f; ushort bb = 0;
+            foreach (var v in vacs[lv]) { if (v.B == exclude || frame - v.Seen > 4096) continue; float d = VecXZ(home, v.P); if (d < best) { best = d; bb = v.B; } }
+            return bb;
+        }
 
         static void Sample(uint frame)
         {
@@ -1472,6 +1654,7 @@ namespace StaffRequired
 
         public static void Reset() { lock (recs) recs.Clear(); Core.CityAtt = -1f; Core.ResetCommute(); Core.ClearIcons(); }
         public static bool TryGet(ushort id, out Rec r) { lock (recs) return recs.TryGetValue(id, out r); }
+        public static int TotalHired() { int n = 0; lock (recs) foreach (var kv in recs) n += kv.Value.Hired; return n; }
         public static void Put(ushort id, Rec r)
         {
             lock (recs) recs[id] = r;
@@ -1516,6 +1699,7 @@ namespace StaffRequired
                     sb.Append($"{Core.GroupName[g]} {cnt[g]} 栋停工 {stop[g]}，每岗每天进楼 {perWp:0.00} 次（每个在编 {perHired:0.00} 次{(perHired > 0.001 ? "≈" + (1 / perHired).ToString("0.#") + " 天一次" : "")}），每人续航 {100f / a:0.#} 岗位天 → 30 岗每人续 {24f / (30f * a / 100f):0.#} 小时；");
                 }
             }
+            sb.Append("\n   ").Append(CommuteQuit.Summary());
             list.Sort((a, b) => a.Value.Eff.CompareTo(b.Value.Eff));
             int shown = 0;
             foreach (var kv in list) { if (!all && (kv.Value.State == 0 || kv.Value.State == 3)) continue; if (shown++ >= (all ? 200 : 15)) break; sb.Append("\n   ").Append(Line(kv.Key, kv.Value)); }
@@ -1647,7 +1831,8 @@ namespace StaffRequired
                 rows[i].text = line;
                 int stc = WorkState.Of(c, cz.m_citizens.m_buffer, cz.m_instances.m_buffer);
                 rows[i].textColor = StateColor[stc];
-                if (has && cm.Sec > Settings.I.SlowSec && stc != 0) rows[i].text += "　【慢】";   // 慢通勤不再靠颜色，改成文字标记
+                if (has && cm.Sec > Settings.I.SlowSec && stc != 0) rows[i].text += "　【慢】";
+                string cq = CommuteQuit.Tag(c); if (cq != null) rows[i].text += "　【" + cq + "】";   // 0.7.0   // 慢通勤不再靠颜色，改成文字标记
                 rows[i].tooltip = line;
             }
             if (order.Count > visibleRows && visibleRows > 0) rows[visibleRows - 1].text += $"　……共 {order.Count} 人，全部写进日志用设置页按钮";
