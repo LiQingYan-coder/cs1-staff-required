@@ -104,7 +104,7 @@ namespace StaffRequired
 
     public class Mod : IUserMod
     {
-        public string Name => "Staff Required 缺人停工 0.6.8";
+        public string Name => "Staff Required 缺人停工 0.6.9";
         public string Description => "员工到不了岗，楼就开不了工：交通差、没公交，工厂和服务都会受影响。所有有岗位的建筑同一套标准，按类型可选。";
 
         public void OnEnabled() { Settings.Load(); HarmonyHelper.DoOnHarmonyReady(Patcher.PatchAll); }
@@ -122,9 +122,9 @@ namespace StaffRequired
             UIx.Slider(g, "一天变慢几倍（钟点和日历一起变慢，车和人的速度不变；同样的路花的游戏小时变成 1/倍数；1 = 原版，默认 2）", 1f, 8f, 0.5f, s.DaySlow, v => { s.DaySlow = v; Settings.Save(); });
             // 「平均」：一天来「岗位数 × 平均」人次就全天营业；每人续 24 ÷ (岗位数 × 平均) 小时。分母是能招的岗位数，不是已招到的人。
             //   标签里的「30 岗每人续几小时」按打开设置页时的值算，改完重开设置页会刷新；实时数看统计日志「续时实测」一行
-            string Ex(float a) => $"现在：30 岗每人续 {24f / (30f * Mathf.Max(1f, a) / 100f):0.#} 小时，4 岗每人续 {24f / (4f * Mathf.Max(1f, a) / 100f):0.#} 小时";
-            UIx.Slider(g, "平均 %（所有建筑同一个）：一天来「岗位数 × 平均」人次就全天营业，每人续 24÷(岗位数×平均) 小时；分母是能招的岗位数。默认 5。" + Ex(s.CreditTargetPct), 1f, 100f, 1f, s.CreditTargetPct, v => { s.CreditTargetPct = v; Settings.Save(); });
-            UIx.Slider(g, "余量最多攒几小时", 6f, 72f, 6f, s.PrivCreditCap, v => { s.PrivCreditCap = v; Settings.Save(); });
+            string Ex(float a) => $"现在 {Mathf.Max(1f, a):0}%：30 岗的楼一天要来 {30f * Mathf.Max(1f, a) / 100f:0.#} 人次，进 1 人续 {24f / (30f * Mathf.Max(1f, a) / 100f):0.#} 小时；4 岗的楼一天要来 {4f * Mathf.Max(1f, a) / 100f:0.##} 人次，进 1 人续 {24f / (4f * Mathf.Max(1f, a) / 100f):0.#} 小时";
+            UIx.Slider(g, "达标线 %（每栋楼有个「营业余量」，每过 1 游戏小时减 1，减到 0 就停工。\n每进楼 1 人，余量加 24÷(岗位数×达标线) 小时；等于说一天要来「岗位数×达标线」人次才不停。\n往大拖：每人续得短，要来的人多，更容易停；往小拖：更宽松。默认 5，所有建筑同一个。\n" + Ex(s.CreditTargetPct) + "）", 1f, 100f, 1f, s.CreditTargetPct, v => { s.CreditTargetPct = v; Settings.Save(); });
+            UIx.Slider(g, "余量最多攒几小时（人来得再多，余量也只存到这么多；之后一个人都不来，最多再开这么久就停。\n小楼进 1 人就续得比它长时，按进 1 人的时长算。默认 24）", 6f, 72f, 6f, s.PrivCreditCap, v => { s.PrivCreditCap = v; Settings.Save(); });
             UIx.Check(g, "停工时显示「缺工人」图标", s.ShowIcon, b => { s.ShowIcon = b; Settings.Save(); });
             var car = H(3).AddGroup("私家车拥有率（原版只有少数人有车：成年人 20%；每人按市民编号固定，改了立即生效）");
             string[] ages = { "儿童", "青少年", "青年", "成年人", "老人" };
@@ -1511,7 +1511,7 @@ namespace StaffRequired
                     if (cnt[g] == 0) continue;
                     float a = Mathf.Clamp(s.CreditTargetPct, 1f, 100f);
                     double perWp = rate[g] / wpS[g], perHired = hired[g] > 0 ? rate[g] / hired[g] : 0;
-                    sb.Append($"{Core.GroupName[g]} {cnt[g]} 栋停工 {stop[g]}，每岗每天进楼 {perWp:0.00} 次（每个在编 {perHired:0.00} 次{(perHired > 0.001 ? "≈" + (1 / perHired).ToString("0.#") + " 天一次" : "")}），平均 {a:0}% → 30 岗每人续 {24f / (30f * a / 100f):0.#} 小时；");
+                    sb.Append($"{Core.GroupName[g]} {cnt[g]} 栋停工 {stop[g]}，每岗每天进楼 {perWp:0.00} 次（每个在编 {perHired:0.00} 次{(perHired > 0.001 ? "≈" + (1 / perHired).ToString("0.#") + " 天一次" : "")}），达标线 {a:0}% → 30 岗每人续 {24f / (30f * a / 100f):0.#} 小时；");
                 }
             }
             list.Sort((a, b) => a.Value.Eff.CompareTo(b.Value.Eff));
@@ -1688,7 +1688,7 @@ namespace StaffRequired
             }
             sb.Append($"平均通勤：{(r.CommuteN > 0 ? Modes.Dur((uint)(r.CommuteSec * 60)) + "（游戏时间，最近 " + r.CommuteN + " 次）" : "还没测到")}\n");
             if (Core.CreditOn(r.Cat))
-                sb.Append($"来一人续一段：余量 {r.Credit:0.0} 小时（每进楼一人 +{r.PerArrival:0.##} 小时，最多攒 {Mathf.Max(s.PrivCreditCap, r.PerArrival):0}）；近 24 小时进楼 {r.Rate:0.0} 人次，达标 {Core.Target(r.Wp, r.Cat):0.#}（岗位 {r.Wp} × 平均 {Core.Avg(r.Cat):0}%，在编 {r.Hired}）→ 等效预算 {r.Budget:0}% · {st[r.State]}\n");
+                sb.Append($"来一人续一段：余量 {r.Credit:0.0} 小时（每进楼一人 +{r.PerArrival:0.##} 小时，最多攒 {Mathf.Max(s.PrivCreditCap, r.PerArrival):0}）；近 24 小时进楼 {r.Rate:0.0} 人次，达标 {Core.Target(r.Wp, r.Cat):0.#}（岗位 {r.Wp} × 达标线 {Core.Avg(r.Cat):0}%，在编 {r.Hired}）→ 等效预算 {r.Budget:0}% · {st[r.State]}\n");
             else
                 sb.Append($"有效人手 {r.Eff * 100:0}% → 等效预算 {r.Budget:0}% · {st[r.State]}（停工线 {(svcB ? s.SvcStop : s.StopBelowPercent)}%，满效线 {(svcB ? s.SvcFull : s.FullAtPercent)}%）\n");
             sb.Append($"全城失业：无学历 {u0}　小学 {u1}　中学 {u2}　大学 {u3}\n");
