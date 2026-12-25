@@ -104,7 +104,7 @@ namespace StaffRequired
 
     public class Mod : IUserMod
     {
-        public string Name => "Staff Required 缺人停工 0.7.0";
+        public string Name => "Staff Required 缺人停工 0.7.1";
         public string Description => "员工到不了岗，楼就开不了工：交通差、没公交，工厂和服务都会受影响。所有有岗位的建筑同一套标准，按类型可选。";
 
         public void OnEnabled() { Settings.Load(); HarmonyHelper.DoOnHarmonyReady(Patcher.PatchAll); }
@@ -1715,6 +1715,9 @@ namespace StaffRequired
         readonly List<UIComponent> fixedParts = new List<UIComponent>();
         float next, nextLog; ushort lastId; Sizer resize; UIButton sizer;
         bool showList; UIButton listBtn; readonly List<UIButton> rows = new List<UIButton>(); readonly List<uint> rowCit = new List<uint>();
+        // 0.7.1 运营余量条（用户 2026-12-25「弄个进度条，不要纯字」）：余量每游戏小时往下掉，有员工进楼就往上续一截，满格 = 最多能攒的小时数
+        UIPanel barBg, barFill; UILabel barText; ushort barId; float barLast = -1f, bumpAmt; float bumpUntil;
+        const float BarY = 40f, BarH = 20f, BodyY = 66f;
         const float FullHeight = 330f, CollapsedHeight = 40f;
 
         public static void Create() { if (inst == null) inst = (InspectorPanel)UIView.GetAView().AddUIComponent(typeof(InspectorPanel)); }
@@ -1735,8 +1738,15 @@ namespace StaffRequired
             collapseBtn.normalBgSprite = "ButtonMenu"; collapseBtn.hoveredBgSprite = "ButtonMenuHovered"; collapseBtn.tooltip = "折叠 / 展开";
             collapseBtn.eventClick += (c, p) => { Settings.I.PanelCollapsed = !Settings.I.PanelCollapsed; Settings.Save(); ApplyCollapse(); };
             mini = AddUIComponent<UILabel>(); mini.isInteractive = false; mini.textScale = 0.75f; mini.relativePosition = new Vector3(12, 26);
-            body = AddUIComponent<UILabel>(); body.isInteractive = false; body.textScale = 0.75f; body.relativePosition = new Vector3(12, 40);
+            body = AddUIComponent<UILabel>(); body.isInteractive = false; body.textScale = 0.75f; body.relativePosition = new Vector3(12, BodyY);
             body.autoSize = false; body.wordWrap = true; body.width = 356; body.height = 230;
+            barBg = AddUIComponent<UIPanel>(); barBg.backgroundSprite = "GenericPanelWhite"; barBg.color = new Color32(40, 44, 52, 255);
+            barBg.relativePosition = new Vector3(12, BarY); barBg.size = new Vector2(356, BarH);
+            barBg.tooltip = "运营余量：每过 1 游戏小时往下掉 1 小时；有员工进楼就往上续一截（▲）。\n掉到 0 就停工。满格 = 设置里「余量最多攒几小时」。";
+            barFill = barBg.AddUIComponent<UIPanel>(); barFill.backgroundSprite = "GenericPanelWhite"; barFill.isInteractive = false;
+            barFill.relativePosition = new Vector3(2, 2); barFill.size = new Vector2(0, BarH - 4);
+            barText = barBg.AddUIComponent<UILabel>(); barText.isInteractive = false; barText.textScale = 0.7f; barText.relativePosition = new Vector3(6, 4);
+            barText.textColor = Color.white; barText.outlineColor = Color.black; barText.useOutline = true;
             listBtn = AddUIComponent<UIButton>(); listBtn.width = 92; listBtn.height = 22; listBtn.relativePosition = new Vector3(width - 134, 8); listBtn.textScale = 0.7f;
             listBtn.normalBgSprite = "ButtonMenu"; listBtn.hoveredBgSprite = "ButtonMenuHovered"; listBtn.text = "员工通勤";
             listBtn.eventClick += (c, p) => { showList = !showList; next = 0; };
@@ -1766,7 +1776,8 @@ namespace StaffRequired
         {
             drag.width = width; drag.height = height;
             collapseBtn.relativePosition = new Vector3(width - 36, 6); listBtn.relativePosition = new Vector3(width - 134, 8);
-            body.width = width - 24; body.height = Mathf.Max(60, height - 60);   // 0.6.8 删了底部图例（用户 2026-12-22「model 底下这些字可以删了」），正文和列表往下占满
+            body.width = width - 24; body.height = Mathf.Max(60, height - BodyY - 20);   // 0.6.8 删了底部图例（用户 2026-12-22「model 底下这些字可以删了」），正文和列表往下占满
+            if (barBg != null) barBg.width = width - 24;
             int nRows = Mathf.Clamp((int)((height - 60) / 19), 3, rows.Count);
             for (int i = 0; i < rows.Count; i++) { rows[i].width = width - 24; if (i >= nRows) rows[i].isVisible = false; }
             visibleRows = nRows;
@@ -1781,6 +1792,7 @@ namespace StaffRequired
         {
             bool col = Settings.I.PanelCollapsed;
             body.isVisible = !col && !showList; mini.isVisible = col; if (listBtn != null) listBtn.isVisible = !col;
+            if (barBg != null) barBg.isVisible = !col && !showList;
             foreach (var b in rows) if (col || !showList) b.isVisible = false;
             height = col ? CollapsedHeight : Mathf.Max(240, Settings.I.PanelH); drag.height = height;
             if (sizer != null) { sizer.isVisible = !col; Layout(); }
@@ -1857,6 +1869,8 @@ namespace StaffRequired
             string[] st = { "正常", "降效", "停工", "这类建筑未启用" };
             title.text = r.Name;
             mini.text = $"有效人手 {r.Eff * 100:0}% · {st[r.State]}";
+            float barPct = UpdateBar(id, r, s, st);
+            mini.text += $" · {(Core.CreditOn(r.Cat) ? "运营余量" : "运行状态")} {barPct:0}%";
             var d = Singleton<DistrictManager>.instance.m_districts.m_buffer[0];
             int u0 = (int)d.m_educated0Data.m_finalUnemployed, u1 = (int)d.m_educated1Data.m_finalUnemployed, u2 = (int)d.m_educated2Data.m_finalUnemployed, u3 = (int)d.m_educated3Data.m_finalUnemployed;
             var sb = new StringBuilder();
@@ -1939,6 +1953,30 @@ namespace StaffRequired
             }
         }
         string lastLogged = ""; float lastLoggedAt; uint lastLoggedFrame;
+
+        // 返回条上显示的百分比。来一人续一段的楼：余量 ÷ 最多能攒的小时；其余：等效预算
+        float UpdateBar(ushort id, Rec r, Settings s, string[] st)
+        {
+            bool credit = Core.CreditOn(r.Cat);
+            float cap = Mathf.Max(1f, Mathf.Max(s.PrivCreditCap, r.PerArrival));
+            float frac = credit ? Mathf.Clamp01(r.Credit / cap) : Mathf.Clamp01(r.Budget / 100f);
+            if (id != barId) { barId = id; barLast = -1f; bumpUntil = 0f; }
+            if (credit && barLast >= 0f && r.Credit > barLast + 0.01f) { bumpAmt = r.Credit - barLast; bumpUntil = Time.realtimeSinceStartup + 3f; }
+            barLast = credit ? r.Credit : -1f;
+            bool bump = credit && Time.realtimeSinceStartup < bumpUntil;
+            Color32 c = r.State == 3 ? new Color32(120, 120, 120, 255) : bump ? new Color32(90, 200, 255, 255)
+                : frac >= 0.5f ? new Color32(80, 200, 90, 255) : frac >= 0.2f ? new Color32(235, 190, 50, 255) : new Color32(220, 70, 60, 255);
+            barFill.color = c;
+            barFill.width = Mathf.Max(0f, (barBg.width - 4f) * frac); barFill.height = BarH - 4f;
+            float pct = frac * 100f;
+            if (credit)
+                barText.text = r.State == 2 || r.Credit <= 0f ? $"运营余量 0%　已停工，等员工进楼"
+                    : $"运营余量 {pct:0}%　还能开 {r.Credit:0.0} 小时" + (bump ? $"　▲ +{bumpAmt:0.##} 小时（有人进楼）" : $"　进 1 人 +{r.PerArrival:0.##}");
+            else
+                barText.text = $"运行状态 {pct:0}%（等效预算）· {st[r.State]}";
+            barBg.isVisible = !showList && !s.PanelCollapsed;
+            return pct;
+        }
     }
 
     // ---------------- 居民通勤表 ----------------
