@@ -7,7 +7,7 @@
 
 ## English
 
-**Staff Required 0.6.9** — Buildings only work when their staff actually shows up. City services run three shifts; private commercial/industrial/office buildings follow the vanilla day rhythm and keep a carry-over after people leave, so you get morning and evening rush hours.
+**Staff Required 0.6.10** — Buildings only work when their staff actually shows up. City services run three shifts; private commercial/industrial/office buildings follow the vanilla day rhythm and keep a carry-over after people leave, so you get morning and evening rush hours.
 
 ### 1. Features
 
@@ -40,7 +40,7 @@ Report issues with the game's `output_log.txt`; the mod logs with its own prefix
 
 ## 中文
 
-**缺人停工 0.6.9**：员工真的到了楼里，楼才干活。城市服务三班倒；老百姓的商业、工业、办公楼按原版作息，人走后靠余量撑一段时间，所以会出现早晚高峰。
+**缺人停工 0.6.10**：员工真的到了楼里，楼才干活。城市服务三班倒；老百姓的商业、工业、办公楼按原版作息，人走后靠余量撑一段时间，所以会出现早晚高峰。
 
 ### 一、功能
 
