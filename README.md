@@ -7,7 +7,7 @@
 
 ## English
 
-**Staff Required 0.7.0** — Buildings only work when their staff actually shows up. City services run three shifts; private commercial/industrial/office buildings follow the vanilla day rhythm and keep a carry-over after people leave, so you get morning and evening rush hours.
+**Staff Required 0.7.1** — Buildings only work when their staff actually shows up. City services run three shifts; private commercial/industrial/office buildings follow the vanilla day rhythm and keep a carry-over after people leave, so you get morning and evening rush hours.
 
 ### 1. Features
 
@@ -17,7 +17,7 @@
 - Slows the day/night clock k times (default 2) without slowing vehicles or citizens.
 - Fixes vanilla deadlocks: stopped buildings no longer refuse or send away their own staff.
 - Prefer jobs near home; far-away workers switch to nearby vacancies.
-- Staff panel (progress %, phase, colours), commuter table (Ctrl+Shift+C), per-citizen trace log, experiment mode.
+- Building panel with an operating-reserve bar (drains every game hour, jumps up when a worker arrives; 0 = closed), staff panel (progress %, phase, colours), commuter table (Ctrl+Shift+C), per-citizen trace log, experiment mode.
 
 ### 2. Install
 
@@ -40,7 +40,7 @@ Report issues with the game's `output_log.txt`; the mod logs with its own prefix
 
 ## 中文
 
-**缺人停工 0.7.0**：员工真的到了楼里，楼才干活。城市服务三班倒；老百姓的商业、工业、办公楼按原版作息，人走后靠余量撑一段时间，所以会出现早晚高峰。
+**缺人停工 0.7.1**：员工真的到了楼里，楼才干活。城市服务三班倒；老百姓的商业、工业、办公楼按原版作息，人走后靠余量撑一段时间，所以会出现早晚高峰。
 
 ### 一、功能
 
@@ -50,7 +50,7 @@ Report issues with the game's `output_log.txt`; the mod logs with its own prefix
 - 一天变慢 k 倍（默认 2），车和人速度不变。
 - 修了原版死锁：停工的楼不再拒绝、也不再清走自己的员工。
 - 找工作更看重距离；住得远的人家附近有空岗时就近换工作。
-- 员工面板（进度 %、阶段、颜色）、居民通勤表（Ctrl+Shift+C）、逐人追踪日志、自动实验模式。
+- 建筑面板顶部有「运营余量」进度条（每游戏小时往下掉，员工进楼往上续，掉到 0 停工）、员工面板（进度 %、阶段、颜色）、居民通勤表（Ctrl+Shift+C）、逐人追踪日志、自动实验模式。
 
 ### 二、安装
 
